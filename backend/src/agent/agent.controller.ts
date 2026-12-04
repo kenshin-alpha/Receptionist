@@ -1,39 +1,24 @@
-import {
-    Body,
-    Controller, 
-    NotFoundException,
-    Post
-} from '@nestjs/common';
+import { Body, Controller, NotFoundException, Post } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Repository, MoreThanOrEqual } from 'typeorm';
+import { IsOptional, IsString, IsUUID } from 'class-validator';
 
 import { AgentService } from './agent.service';
 import { Clinic } from '../entities/clinic.entity';
 import { Practitioner } from '../entities/practitioner.entity';
 import { Patient } from '../entities/patient.entity';
 import { Service } from '../entities/service.entity';
-import { ChatMessage } from './types';
+import { Appointment } from '../entities/appointment.entity';
 import { ConversationsService } from '../conversations/conversations.service';
-
-class ChatMessageDto {
-    @IsString()
-    role: 'user' | 'assistant' | 'system' | 'tool';
-
-    @IsOptional()
-    @IsString()
-    content: string | null;
-}
 
 class ChatRequestDto {
     @IsUUID() clinicId: string;
-    @IsUUID() practitionerId: string;
     @IsUUID() patientId: string;
     @IsString() message: string;
 
     @IsOptional()
-    @IsUUID() conversationId?: string;
+    @IsUUID()
+    conversationId?: string;
 }
 
 @Controller('agent')
@@ -45,45 +30,61 @@ export class AgentController {
         @InjectRepository(Practitioner) private practs: Repository<Practitioner>,
         @InjectRepository(Patient) private patients: Repository<Patient>,
         @InjectRepository(Service) private services: Repository<Service>,
-    ){}
+        @InjectRepository(Appointment) private appointments: Repository<Appointment>,
+    ) {}
 
     @Post('chat')
     async chat(@Body() body: ChatRequestDto) {
-        const clinic = await this.clinics.findOneBy({ id: body.clinicId});
-        if(!clinic) throw new NotFoundException('Clinic not Found');
-
-        const practitioner = await this.practs.findOneBy({ id: body.practitionerId });
-        if(!practitioner) throw new NotFoundException('Practioner not Found');
+        const clinic = await this.clinics.findOneBy({ id: body.clinicId });
+        if (!clinic) throw new NotFoundException('Clinic not found');
 
         const patient = await this.patients.findOneBy({ id: body.patientId });
-        if(!patient) throw new NotFoundException('Patient not found');
+        if (!patient) throw new NotFoundException('Patient not found');
 
-        const services = await this.services.find({ where: { clinic: { id: clinic.id}}})
+        const practitioners = await this.practs.find({ where: { clinic: { id: clinic.id } } });
+        const services = await this.services.find({ where: { clinic: { id: clinic.id } } });
+
+        const upcomingRows = await this.appointments.find({
+            where: {
+                clinic: { id: clinic.id },
+                patient: { id: patient.id },
+                status: 'booked',
+                startsAt: MoreThanOrEqual(new Date()),
+            },
+            relations: { service: true, practitioner: true },
+            order: { startsAt: 'ASC' },
+        });
 
         const conversation = await this.convos.getOrCreate({
             clinic,
             patient,
             channel: 'web_chat',
-            channelIdentifier: `web: ${patient.id}`,
+            channelIdentifier: `web:${patient.id}`,
             existingId: body.conversationId,
-        })
+        });
 
-        const result = await this.agent.handleMessage( {
-            clinicId: clinic.id,
-            practitionerId: practitioner.id,
-            patientId: patient.id,
-            clinicName: clinic.name,
-            clinicTimezone: clinic.timezone,
-            practitionerName: practitioner.name,
-            services: services.map((s) => ({
-                id: s.id,
-                name: s.name,
-                durationMinutes: s.durationMinutes,
-                priceCents: s.priceCents,
-            })),
-        },
-        conversation,
-        body.message,
+        const result = await this.agent.handleMessage(
+            {
+                clinicId: clinic.id,
+                patientId: patient.id,
+                clinicName: clinic.name,
+                clinicTimezone: clinic.timezone,
+                practitioners: practitioners.map((p) => ({ id: p.id, name: p.name })),
+                services: services.map((s) => ({
+                    id: s.id,
+                    name: s.name,
+                    durationMinutes: s.durationMinutes,
+                    priceCents: s.priceCents,
+                })),
+                upcomingAppointments: upcomingRows.map((a) => ({
+                    id: a.id,
+                    serviceName: a.service.name,
+                    practitionerName: a.practitioner.name,
+                    startsAtUtc: a.startsAt.toISOString(),
+                })),
+            },
+            conversation,
+            body.message,
         );
         return { conversationId: conversation.id, ...result };
     }

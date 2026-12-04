@@ -19,10 +19,10 @@ export class SeederService {
     await this.wipe();
     const clinic = await this.insertClinic();
     await this.insertHours(clinic);
-    const practitioner = await this.insertPractitioner(clinic);
+    const practitioners = await this.insertPractitioners(clinic);
     const services = await this.insertServices(clinic);
     const patients = await this.insertPatients(clinic);
-    await this.insertAppointments(clinic, practitioner, services, patients);
+    await this.insertAppointments(clinic, practitioners[0], services, patients);
 
     this.logger.log('Seed complete.');
   }
@@ -55,9 +55,12 @@ export class SeederService {
     await repo.save(rows);
   }
 
-  private async insertPractitioner(clinic: Clinic) {
+  private async insertPractitioners(clinic: Clinic) {
     const repo = this.dataSource.getRepository(Practitioner);
-    return repo.save(repo.create({ clinic, name: 'Dr Ní Bhriain' }));
+    return repo.save([
+      repo.create({ clinic, name: 'Dr Ní Bhriain' }),
+      repo.create({ clinic, name: 'Dr Lynch' }),
+    ]);
   }
 
   private async insertServices(clinic: Clinic) {

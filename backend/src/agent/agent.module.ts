@@ -1,10 +1,11 @@
-import { Module }   from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BookingModule } from '../booking/booking.module';
 import { Clinic } from '../entities/clinic.entity';
 import { Practitioner } from '../entities/practitioner.entity';
 import { Patient } from '../entities/patient.entity';
 import { Service } from '../entities/service.entity';
+import { Appointment } from '../entities/appointment.entity';
 import { AgentService } from './agent.service';
 import { AgentController } from './agent.controller';
 import { ConversationsModule } from '../conversations/conversations.module';
@@ -13,10 +14,9 @@ import { ConversationsModule } from '../conversations/conversations.module';
     imports: [
         BookingModule,
         ConversationsModule,
-        TypeOrmModule.forFeature([Clinic, Practitioner, Patient, Service]),
+        TypeOrmModule.forFeature([Clinic, Practitioner, Patient, Service, Appointment]),
     ],
     providers: [AgentService],
     controllers: [AgentController],
 })
-
-export class AgentModule{}
+export class AgentModule {}

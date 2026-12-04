@@ -13,16 +13,25 @@ const MAX_TOOL_ITERATIONS = 6;
 @Injectable()
 export class AgentService {
     private readonly logger = new Logger(AgentService.name);
-    private readonly client: Groq;
+    private readonly apiKey: string | undefined;
     private readonly model: string;
+    private client: Groq | null = null;
 
     constructor(
         config: ConfigService,
         private readonly booking: BookingService,
         private readonly conversations: ConversationsService,
     ) {
-        this.client = new Groq({ apiKey: config.getOrThrow<string>('GROQ_API_KEY')});
-        this.model = config.get<string>('GROQ_MODEL') ?? 'llama-3.3-70b-versatile';
+        this.apiKey = config.get<string>('GROQ_API_KEY');
+        this.model = config.get<string>('GROQ_MODEL') ?? 'openai/gpt-oss-20b';
+    }
+
+    private getClient(): Groq {
+        if (!this.client) {
+            if (!this.apiKey) throw new Error('GROQ_API_KEY is not configured');
+            this.client = new Groq({ apiKey: this.apiKey });
+        }
+        return this.client;
     }
 
     async handleMessage(
@@ -37,22 +46,38 @@ export class AgentService {
             { role: 'system', content: buildSystemPrompt(ctx) },
             ...history,
             { role: 'user', content: userMessage },
-        ]
+        ];
 
         const auditLog: AgentReply['toolCalls'] = [];
 
         for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
-            const completion = await this.client.chat.completions.create({
-                model: this.model,
-                messages: messages as any,
-                tools: tools as any,
-                tool_choice: 'auto',
-                temperature: 0.3,
-            });
+            let completion;
+            try {
+                completion = await this.getClient().chat.completions.create({
+                    model: this.model,
+                    messages: messages as any,
+                    tools: tools as any,
+                    tool_choice: 'auto',
+                    temperature: 0.3,
+                });
+            } catch (err: any) {
+                const status = err?.status ?? err?.response?.status;
+                const code = err?.error?.error?.code ?? err?.error?.code;
+                if (status === 400 && (code === 'tool_use_failed' || /tool/.test(err?.message ?? ''))) {
+                    this.logger.warn(`Groq tool_use_failed, reprompting: ${err?.message}`);
+                    messages.push({
+                        role: 'system',
+                        content:
+                            'Your previous turn produced an invalid tool call. Try again: either reply in plain text, or produce a well-formed tool call that matches the schema exactly.',
+                    });
+                    continue;
+                }
+                throw err;
+            }
 
             const choice = completion.choices[0].message;
-            // If the LLM wants to call tools, run them and loop.
-            if(choice.tool_calls && choice.tool_calls.length > 0) {
+
+            if (choice.tool_calls && choice.tool_calls.length > 0) {
                 messages.push({
                     role: 'assistant',
                     content: choice.content ?? null,
@@ -65,13 +90,11 @@ export class AgentService {
                     try {
                         args = JSON.parse(call.function.arguments || '{}');
                     } catch {
-                        // fall through - we'll report back a parse error
+                        // fall through
                     }
 
-                    const {ok, result} = await this.runTool(ctx, name, args);
-                    auditLog.push({ name, args, result, succeeded:ok});
-
-                    // Persist tool call to the audit log table.
+                    const { ok, result } = await this.runTool(ctx, name, args);
+                    auditLog.push({ name, args, result, succeeded: ok });
                     await this.conversations.appendAction(conversation, name, args, result, ok);
 
                     messages.push({
@@ -85,59 +108,44 @@ export class AgentService {
             }
 
             const reply = (choice.content ?? '').trim();
-
-            // Persist the agent's final reply
             await this.conversations.appendMessage(conversation, 'agent', reply);
-
-            return {
-                reply: (choice.content ?? '').trim(),
-                toolCalls: auditLog,
-            };
+            return { reply, toolCalls: auditLog };
         }
-        this.logger.warn('Agent hit MAX_TOOL_ITERATIONS');
-        const fallback = "I'm having trouble completing that right now. Let me put you through to a human - one moment.";
 
+        this.logger.warn('Agent hit MAX_TOOL_ITERATIONS');
+        const fallback = "I'm having trouble completing that right now. Let me put you through to a human — one moment.";
         await this.conversations.appendMessage(conversation, 'agent', fallback);
-        return {
-            reply: fallback,
-            toolCalls: auditLog,
-        };
+        return { reply: fallback, toolCalls: auditLog };
     }
-    
+
     private async runTool(
         ctx: AgentContext,
         name: string,
         args: any,
-    ): Promise<{ok: boolean; result:any}> {
+    ): Promise<{ ok: boolean; result: any }> {
         try {
             switch (name) {
                 case 'check_availability': {
                     const slots = await this.booking.getAvailableSlots({
                         clinicId: ctx.clinicId,
-                        practitionerId: ctx.practitionerId,
+                        practitionerId: args.practitionerId,
                         serviceId: args.serviceId,
                         fromUtc: new Date(args.fromUtc),
                         toUtc: new Date(args.toUtc),
                     });
-
-                    return { ok: true, result: { slots : slots.slice(0,20)}};
+                    return { ok: true, result: { slots: slots.slice(0, 20) } };
                 }
-
                 case 'book_appointment': {
                     const appt = await this.booking.book({
                         clinicId: ctx.clinicId,
-                        practitionerId: ctx.practitionerId,
+                        practitionerId: args.practitionerId,
                         patientId: ctx.patientId,
                         serviceId: args.serviceId,
                         startsAtUtc: new Date(args.startsAtUtc),
                     });
                     return {
                         ok: true,
-                        result : {
-                            appointmentId: appt.id,
-                            startsAt: appt.startsAt,
-                            endsAt: appt.endsAt,
-                        },
+                        result: { appointmentId: appt.id, startsAt: appt.startsAt, endsAt: appt.endsAt },
                     };
                 }
                 case 'reschedule_appointment': {
@@ -145,22 +153,19 @@ export class AgentService {
                         args.appointmentId,
                         new Date(args.newStartsAtUtc),
                     );
-                    return { ok: true, result: { appointmentId: appt.id, startsAt: appt.startsAt}};
+                    return { ok: true, result: { appointmentId: appt.id, startsAt: appt.startsAt } };
                 }
                 case 'cancel_appointment': {
                     const appt = await this.booking.cancel(args.appointmentId);
-                    return { ok: true, result: { appointmentId: appt.id, status: appt.status }}
+                    return { ok: true, result: { appointmentId: appt.id, status: appt.status } };
                 }
-                default: 
-                return { ok: false, result:{ error: `Unknown tool : ${name}`}};
+                default:
+                    return { ok: false, result: { error: `Unknown tool: ${name}` } };
             }
         } catch (err: any) {
-            // Translate backend errors to something the LLM can act on.
             return {
                 ok: false,
-                result: {
-                    error: err?.response?.message ?? err?.message ?? 'Tool Failed',
-                },
+                result: { error: err?.response?.message ?? err?.message ?? 'Tool failed' },
             };
         }
     }

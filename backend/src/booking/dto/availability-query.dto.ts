@@ -1,11 +1,12 @@
-import { IsDateString, IsUUID } from 'class-validator';
+import { IsDateString, IsOptional, IsUUID } from 'class-validator';
 
 export class AvailabilityQueryDto {
     @IsUUID()
     clinicId: string;
 
+    @IsOptional()
     @IsUUID()
-    practitionerId: string;
+    practitionerId?: string;
 
     @IsUUID()
     serviceId: string;
