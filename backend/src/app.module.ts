@@ -19,6 +19,10 @@ import { AgentAction } from './entities/agent-action.entity';
 import { ConversationsModule } from './conversations/conversations.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AuthModule } from './auth/auth.module';
+import { AdminModule } from './admin/admin.module';
+import { ClinicsModule } from './clinics/clinics.module';
+import { PatientModule } from './patient/patient.module';
+import { WhatsappModule } from './whatsapp/whatsapp.module';
 
 
 @Module({
@@ -42,6 +46,10 @@ import { AuthModule } from './auth/auth.module';
     ConversationsModule,
     NotificationsModule,
     AuthModule,
+    AdminModule,
+    ClinicsModule,
+    PatientModule,
+    WhatsappModule,
   ],
   controllers: [AppController],
   providers: [AppService, DbBootstrapService, SeederService],
