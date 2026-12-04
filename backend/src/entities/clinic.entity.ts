@@ -18,6 +18,12 @@ export class Clinic {
     @Column({ type: 'text'})
     name: string;
 
+    @Column({ type: 'text', unique: true })
+    slug: string;
+
+    @Column({ type: 'text', name: 'password_hash', nullable: true, select: false })
+    passwordHash: string | null;
+
     @Column({ type: 'text' })
     timezone: string;
 

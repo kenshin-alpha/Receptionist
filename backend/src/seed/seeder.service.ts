@@ -37,8 +37,10 @@ export class SeederService {
     const repo = this.dataSource.getRepository(Clinic);
     const clinic = repo.create({
       name: 'Grafton Dental',
+      slug: 'grafton-dental',
+      passwordHash: require('crypto').createHash('sha256').update('letmein').digest('hex'),
       timezone: 'Europe/Dublin',
-      depositCents: 2000, // €20
+      depositCents: 2000,
     });
     return repo.save(clinic);
   }

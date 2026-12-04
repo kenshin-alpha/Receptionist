@@ -18,6 +18,7 @@ import { Message } from './entities/message.entity';
 import { AgentAction } from './entities/agent-action.entity';
 import { ConversationsModule } from './conversations/conversations.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { AuthModule } from './auth/auth.module';
 
 
 @Module({
@@ -40,6 +41,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     AgentModule,
     ConversationsModule,
     NotificationsModule,
+    AuthModule,
   ],
   controllers: [AppController],
   providers: [AppService, DbBootstrapService, SeederService],
