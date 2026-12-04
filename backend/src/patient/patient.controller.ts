@@ -1,0 +1,107 @@
+import {
+    BadRequestException,
+    Body,
+    Controller,
+    Get,
+    NotFoundException,
+    Param,
+    Post,
+    Query,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { IsDateString, IsString, IsUUID, Matches, IsOptional } from 'class-validator';
+
+import { Clinic } from '../entities/clinic.entity';
+import { Patient } from '../entities/patient.entity';
+import { Service } from '../entities/service.entity';
+import { Practitioner } from '../entities/practitioner.entity';
+import { BookingService } from '../booking/booking.service';
+
+class PublicBookDto {
+    @IsUUID() serviceId: string;
+    @IsUUID() practitionerId: string;
+    @IsDateString() startsAtUtc: string;
+    @IsString() name: string;
+    @Matches(/^\+?[0-9 ]{7,20}$/) phone: string;
+    @IsOptional() @IsString() email?: string;
+}
+
+@Controller('public/clinics/:slug')
+export class PatientController {
+    constructor(
+        @InjectRepository(Clinic) private readonly clinics: Repository<Clinic>,
+        @InjectRepository(Patient) private readonly patients: Repository<Patient>,
+        @InjectRepository(Service) private readonly services: Repository<Service>,
+        @InjectRepository(Practitioner) private readonly practs: Repository<Practitioner>,
+        private readonly booking: BookingService,
+    ) {}
+
+    @Get()
+    async info(@Param('slug') slug: string) {
+        const clinic = await this.clinics.findOne({ where: { slug } });
+        if (!clinic) throw new NotFoundException();
+        const [services, practitioners] = await Promise.all([
+            this.services.find({ where: { clinic: { id: clinic.id } }, order: { name: 'ASC' } }),
+            this.practs.find({ where: { clinic: { id: clinic.id } }, order: { name: 'ASC' } }),
+        ]);
+        return {
+            clinic: { id: clinic.id, slug: clinic.slug, name: clinic.name, timezone: clinic.timezone },
+            services,
+            practitioners,
+        };
+    }
+
+    @Get('availability')
+    async availability(
+        @Param('slug') slug: string,
+        @Query('serviceId') serviceId: string,
+        @Query('from') from: string,
+        @Query('to') to: string,
+    ) {
+        if (!serviceId || !from || !to) throw new BadRequestException('Missing query params');
+        const clinic = await this.clinics.findOne({ where: { slug } });
+        if (!clinic) throw new NotFoundException();
+        return this.booking.getAvailableSlots({
+            clinicId: clinic.id,
+            serviceId,
+            fromUtc: new Date(from),
+            toUtc: new Date(to),
+        });
+    }
+
+    @Post('book')
+    async book(@Param('slug') slug: string, @Body() body: PublicBookDto) {
+        const clinic = await this.clinics.findOne({ where: { slug } });
+        if (!clinic) throw new NotFoundException();
+
+        let patient = await this.patients.findOne({
+            where: { clinic: { id: clinic.id }, phone: body.phone },
+        });
+        if (!patient) {
+            patient = await this.patients.save(
+                this.patients.create({
+                    clinic: { id: clinic.id } as any,
+                    name: body.name,
+                    phone: body.phone,
+                    email: body.email ?? null,
+                }),
+            );
+        }
+
+        const appt = await this.booking.book({
+            clinicId: clinic.id,
+            practitionerId: body.practitionerId,
+            patientId: patient.id,
+            serviceId: body.serviceId,
+            startsAtUtc: new Date(body.startsAtUtc),
+        });
+
+        return {
+            appointmentId: appt.id,
+            startsAt: appt.startsAt,
+            endsAt: appt.endsAt,
+            patient: { id: patient.id, name: patient.name },
+        };
+    }
+}
