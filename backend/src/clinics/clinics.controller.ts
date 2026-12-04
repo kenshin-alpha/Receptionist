@@ -9,6 +9,7 @@ import { Service } from '../entities/service.entity';
 import { Appointment } from '../entities/appointment.entity';
 import { Patient } from '../entities/patient.entity';
 import { Conversation } from '../entities/conversation.entity';
+import { BookingService } from '../booking/booking.service';
 
 @UseGuards(ClinicGuard)
 @Controller('clinics')
@@ -20,7 +21,13 @@ export class ClinicsController {
         @InjectRepository(Appointment) private readonly appointments: Repository<Appointment>,
         @InjectRepository(Patient) private readonly patients: Repository<Patient>,
         @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
+        private readonly booking: BookingService,
     ) {}
+
+    @Get('appointments')
+    listAppts(@ClinicId() clinicId: string) {
+        return this.booking.listAppointments(clinicId);
+    }
 
     @Get('bootstrap')
     async bootstrap(@ClinicId() clinicId: string) {
