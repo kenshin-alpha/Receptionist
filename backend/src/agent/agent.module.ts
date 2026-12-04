@@ -18,5 +18,6 @@ import { ConversationsModule } from '../conversations/conversations.module';
     ],
     providers: [AgentService],
     controllers: [AgentController],
+    exports: [AgentService],
 })
 export class AgentModule {}
