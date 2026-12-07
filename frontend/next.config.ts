@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+const API_UPSTREAM =
+  process.env.INTERNAL_API_URL ??
+  process.env.NEXT_PUBLIC_API_URL ??
+  "http://localhost:3001";
+
 const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
@@ -13,6 +18,11 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  async rewrites() {
+    return [
+      { source: "/api/:path*", destination: `${API_UPSTREAM}/:path*` },
+    ];
   },
 };
 
