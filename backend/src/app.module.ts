@@ -23,6 +23,7 @@ import { AdminModule } from './admin/admin.module';
 import { ClinicsModule } from './clinics/clinics.module';
 import { PatientModule } from './patient/patient.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
+import { PaymentsModule } from './payments/payments.module';
 
 
 @Module({
@@ -39,6 +40,9 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
         database: configService.get<string>('DB_NAME'),
         entities: [Clinic, ClinicHours, Practitioner, Service, Patient, Appointment, Conversation, Message, AgentAction,],
         synchronize: true,
+        ssl: configService.get('DB_HOST')?.includes('neon.tech')
+          ? { rejectUnauthorized: false }
+          : false,
       }),
     }),
     BookingModule,
@@ -50,6 +54,7 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
     ClinicsModule,
     PatientModule,
     WhatsappModule,
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [AppService, DbBootstrapService, SeederService],
