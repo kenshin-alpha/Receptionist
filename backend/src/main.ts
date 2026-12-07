@@ -12,8 +12,12 @@ async function bootstrap() {
         },
     }),
 );
+    const origins = (process.env.CORS_ORIGINS ?? 'http://localhost:3000')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
     app.enableCors({
-        origin: ['http://localhost:3000'],
+        origin: origins,
         methods: ['GET', 'POST', 'PATCH', 'DELETE'],
         credentials: true,
     });
