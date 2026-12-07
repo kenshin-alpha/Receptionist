@@ -44,9 +44,11 @@ export class AuthController {
         if (hash !== clinic.passwordHash) throw new UnauthorizedException();
 
         const cookie = makeSessionCookie(clinic.id, this.config.getOrThrow('SESSION_SECRET'));
+        const isProd = process.env.NODE_ENV === 'production';
         res.cookie(SESSION_COOKIE, cookie, {
             httpOnly: true,
-            sameSite: 'lax',
+            sameSite: isProd ? 'none' : 'lax',
+            secure: isProd,
             path: '/',
             maxAge: 1000 * 60 * 60 * 24 * 7,
         });
@@ -55,7 +57,12 @@ export class AuthController {
 
     @Post('logout')
     logout(@Res({ passthrough: true }) res: Response) {
-        res.clearCookie(SESSION_COOKIE, { path: '/' });
+        const isProd = process.env.NODE_ENV === 'production';
+        res.clearCookie(SESSION_COOKIE, {
+            path: '/',
+            sameSite: isProd ? 'none' : 'lax',
+            secure: isProd,
+        });
         return { ok: true };
     }
 
