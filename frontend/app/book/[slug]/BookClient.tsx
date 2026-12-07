@@ -32,11 +32,12 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
       const now = new Date();
       const to = new Date(now);
       to.setDate(to.getDate() + 14);
-      const url = new URL(`${PUBLIC_API_URL}/public/clinics/${slug}/availability`);
-      url.searchParams.set('serviceId', id);
-      url.searchParams.set('from', now.toISOString());
-      url.searchParams.set('to', to.toISOString());
-      const res = await fetch(url.toString());
+      const qs = new URLSearchParams({
+        serviceId: id,
+        from: now.toISOString(),
+        to: to.toISOString(),
+      });
+      const res = await fetch(`${PUBLIC_API_URL}/public/clinics/${slug}/availability?${qs}`);
       const list: Slot[] = await res.json();
       setSlots(list.slice(0, 30));
       setStep(2);
