@@ -35,9 +35,11 @@
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "stripe": "^23.2.0",
     "typeorm": "^1.1.2"
   },
   "devDependencies": {
+    "@flydotio/dockerfile": "^0.7.15",
     "@nestjs/cli": "^12.0.0",
     "@nestjs/mau": "^0.2.6",
     "@nestjs/schematics": "^12.0.0",

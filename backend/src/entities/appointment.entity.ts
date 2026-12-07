@@ -51,6 +51,9 @@ export class Appointment {
     @Column({ type: 'text', name: 'deposit_status', default: 'none' })
     depositStatus: DepositStatus;
 
+    @Column({type: 'text', name: 'stripe_payment_intent_id', nullable: true })
+    stripePaymentIntentId : string | null;
+
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
     createdAt: Date;
 }

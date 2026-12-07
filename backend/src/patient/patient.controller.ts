@@ -97,11 +97,16 @@ export class PatientController {
             startsAtUtc: new Date(body.startsAtUtc),
         });
 
+        if (clinic.depositCents > 0) {
+
+        }
+
         return {
             appointmentId: appt.id,
             startsAt: appt.startsAt,
             endsAt: appt.endsAt,
             patient: { id: patient.id, name: patient.name },
+            depositCents: clinic.depositCents,
         };
     }
 }
