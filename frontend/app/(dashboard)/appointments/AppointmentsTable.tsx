@@ -44,6 +44,15 @@ export default function AppointmentsTable({ rows, timezone }: { rows: Appointmen
             <th className="px-4 py-2">Practitioner</th>
             <th className="px-4 py-2">When</th>
             <th className="px-4 py-2">Status</th>
+            <td className="px-4 py-2">
+              {(a as any).depositStatus === 'paid' ? (
+              <span className="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800">paid</span>
+              ) : (a as any).depositStatus === 'required' ? (
+              <span className="rounded bg-yellow-100 px-2 py-0.5 text-xs text-yellow-900">pending</span>
+             ) : (
+            <span className="text-xs text-neutral-400">—</span>
+            )}
+          </td>
             <th className="px-4 py-2"></th>
           </tr>
         </thead>

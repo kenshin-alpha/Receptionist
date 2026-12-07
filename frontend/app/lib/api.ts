@@ -42,6 +42,7 @@ export interface Appointment {
   patient: Patient;
   practitioner: Practitioner;
   service: Service;
+  depositStatus: 'none' | 'required' | 'paid';
 }
 
 export interface Slot {

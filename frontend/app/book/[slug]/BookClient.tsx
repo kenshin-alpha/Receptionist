@@ -6,7 +6,8 @@ import { Clinic, formatPrice, Practitioner, PUBLIC_API_URL, Service, Slot } from
 type Info = { clinic: Clinic; services: Service[]; practitioners: Practitioner[] };
 
 export default function BookClient({ slug, info }: { slug: string; info: Info }) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 'deposit' | 4>(1);
+  const [depositAmount, setDepositAmount] = useState(0);
   const [serviceId, setServiceId] = useState<string | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -68,7 +69,12 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
       }
       const data = await res.json();
       setBookingId(data.appointmentId);
-      setStep(4);
+      if(data.depositCents > 0) {
+        setDepositAmount(data.depositCents);
+        setStep('deposit');
+      } else {
+        setStep(4);
+      }
     } finally {
       setLoading(false);
     }
@@ -158,7 +164,20 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
           </form>
         </section>
       )}
-
+      {step === 'deposit' && bookingId && (
+        <section className="mt-6">
+          <h2 className="text-lg font-semibold">Pay deposit</h2>
+            <p className="text-sm text-neutral-500">
+              We hold the slot while you pay. If payment isn't completed in 15 minutes
+              the booking will be released.
+            </p>
+          <DepositStep
+            appointmentId={bookingId}
+            amountCents={depositAmount}
+            onPaid={() => setStep(4)}
+          />
+       </section>
+)}
       {step === 4 && bookingId && (
         <section className="mt-6 rounded-lg border border-green-200 bg-green-50 p-6 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-200">
           <h2 className="text-lg font-semibold">You're booked.</h2>
