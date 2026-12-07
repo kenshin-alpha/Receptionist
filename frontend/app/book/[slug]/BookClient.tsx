@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Clinic, formatPrice, Practitioner, PUBLIC_API_URL, Service, Slot } from '../../lib/api';
+import DepositStep from './DepositStep';
 
 type Info = { clinic: Clinic; services: Service[]; practitioners: Practitioner[] };
 
@@ -87,7 +88,7 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
         <p className="text-sm text-neutral-500">Book an appointment online.</p>
       </header>
 
-      <Steps current={step} />
+      <Steps current={step === 'deposit' ? 3 : step} />
 
       {step === 1 && (
         <section className="mt-6 space-y-2">

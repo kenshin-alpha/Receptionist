@@ -44,22 +44,14 @@ export default function AppointmentsTable({ rows, timezone }: { rows: Appointmen
             <th className="px-4 py-2">Practitioner</th>
             <th className="px-4 py-2">When</th>
             <th className="px-4 py-2">Status</th>
-            <td className="px-4 py-2">
-              {(a as any).depositStatus === 'paid' ? (
-              <span className="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800">paid</span>
-              ) : (a as any).depositStatus === 'required' ? (
-              <span className="rounded bg-yellow-100 px-2 py-0.5 text-xs text-yellow-900">pending</span>
-             ) : (
-            <span className="text-xs text-neutral-400">—</span>
-            )}
-          </td>
+            <th className="px-4 py-2">Deposit</th>
             <th className="px-4 py-2"></th>
           </tr>
         </thead>
         <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
           {rows.length === 0 && (
             <tr>
-              <td colSpan={6} className="px-4 py-6 text-center text-neutral-500">
+              <td colSpan={7} className="px-4 py-6 text-center text-neutral-500">
                 No appointments.
               </td>
             </tr>
@@ -83,6 +75,15 @@ export default function AppointmentsTable({ rows, timezone }: { rows: Appointmen
                 >
                   {a.status}
                 </span>
+              </td>
+              <td className="px-4 py-2">
+                {a.depositStatus === 'paid' ? (
+                  <span className="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800 dark:bg-green-900 dark:text-green-200">paid</span>
+                ) : a.depositStatus === 'required' ? (
+                  <span className="rounded bg-yellow-100 px-2 py-0.5 text-xs text-yellow-900 dark:bg-yellow-900 dark:text-yellow-200">pending</span>
+                ) : (
+                  <span className="text-xs text-neutral-400">—</span>
+                )}
               </td>
               <td className="px-4 py-2 text-right">
                 {a.status === 'booked' && (
