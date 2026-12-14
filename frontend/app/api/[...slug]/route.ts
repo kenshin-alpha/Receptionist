@@ -12,7 +12,9 @@ async function bootstrap(): Promise<any> {
   const { NestFactory } = await import('@nestjs/core');
   const { ExpressAdapter } = await import('@nestjs/platform-express');
   const { ValidationPipe } = await import('@nestjs/common');
-  const { AppModule } = await import('../../../../backend/src/app.module');
+  // Import the compiled Nest build so Turbopack doesn't re-bundle decorators
+  // (that caused ReferenceError: Cannot access 'l' before initialization).
+  const { AppModule } = await import('../../../../backend/dist/app.module.js');
 
   const expressApp = express();
   const nest = await NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
