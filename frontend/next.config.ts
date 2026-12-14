@@ -20,6 +20,10 @@ const nextConfig: NextConfig = {
     },
   },
   async rewrites() {
+    // In production, /api/* is served by the Vercel serverless function
+    // at frontend/api/[[...path]].ts (same project, same origin).
+    // Locally we still proxy to the Nest dev server on :3001.
+    if (process.env.NODE_ENV === "production") return [];
     return [
       { source: "/api/:path*", destination: `${API_UPSTREAM}/:path*` },
     ];
