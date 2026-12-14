@@ -46,7 +46,19 @@ async function getApp(): Promise<Express> {
 }
 
 async function handle(req: Request): Promise<Response> {
-  const app = await getApp();
+  let app: Express;
+  try {
+    app = await getApp();
+  } catch (err: any) {
+    return new Response(
+      JSON.stringify({
+        error: 'bootstrap_failed',
+        message: err?.message ?? String(err),
+        stack: err?.stack ?? null,
+      }),
+      { status: 500, headers: { 'content-type': 'application/json' } },
+    );
+  }
   const url = new URL(req.url);
   let pathname = url.pathname;
   if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
@@ -111,8 +123,18 @@ async function handle(req: Request): Promise<Response> {
 
     try {
       (app as any)(nodeReq, nodeRes);
-    } catch (err) {
-      reject(err);
+    } catch (err: any) {
+      const body = JSON.stringify({
+        error: 'dispatch_failed',
+        message: err?.message ?? String(err),
+        stack: err?.stack ?? null,
+      });
+      resolve(
+        new Response(body, {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
     }
   });
 }
