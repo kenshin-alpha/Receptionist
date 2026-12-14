@@ -13,6 +13,13 @@ const nextConfig: NextConfig = {
     agentFeedback: true,
   },
   outputFileTracingRoot: repoRoot,
+  outputFileTracingIncludes: {
+    "/api/**": [
+      "../backend/dist/**/*",
+      "../backend/node_modules/**/*",
+      "../backend/package.json",
+    ],
+  },
   cacheComponents: false,
   partialPrefetching: false,
   serverExternalPackages: [

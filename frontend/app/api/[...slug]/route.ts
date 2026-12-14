@@ -6,15 +6,20 @@ let cachedApp: any = null;
 let bootPromise: Promise<any> | null = null;
 
 async function bootstrap(): Promise<any> {
-  await import('reflect-metadata');
-  const expressMod = await import('express');
-  const express = (expressMod as any).default ?? expressMod;
-  const { NestFactory } = await import('@nestjs/core');
-  const { ExpressAdapter } = await import('@nestjs/platform-express');
-  const { ValidationPipe } = await import('@nestjs/common');
-  // Import the compiled Nest build so Turbopack doesn't re-bundle decorators
-  // (that caused ReferenceError: Cannot access 'l' before initialization).
-  const { AppModule } = await import('../../../../backend/dist/app.module.js');
+  const { createRequire } = await import('module');
+  const path = await import('path');
+  const nodeRequire = createRequire(path.join(process.cwd(), 'noop.js'));
+
+  nodeRequire('reflect-metadata');
+  const express = nodeRequire('express');
+  const { NestFactory } = nodeRequire('@nestjs/core');
+  const { ExpressAdapter } = nodeRequire('@nestjs/platform-express');
+  const { ValidationPipe } = nodeRequire('@nestjs/common');
+  // Resolve backend dist via the frontend's node_modules path, outside
+  // Turbopack's static analysis (which was bundling decorator entities
+  // and emitting "Cannot access 'l' before initialization").
+  const backendRoot = path.join(process.cwd(), '..', 'backend', 'dist');
+  const { AppModule } = nodeRequire(path.join(backendRoot, 'app.module.js'));
 
   const expressApp = express();
   const nest = await NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
