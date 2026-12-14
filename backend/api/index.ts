@@ -1,25 +1,19 @@
 import 'reflect-metadata';
 import type { IncomingMessage, ServerResponse } from 'http';
-import express from 'express';
+import express, { urlencoded, json } from 'express';
 import type { Express } from 'express';
+import { NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import { ValidationPipe } from '@nestjs/common';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { AppModule } = require('../dist/app.module.js');
 
 let cachedApp: Express | null = null;
 let bootPromise: Promise<Express> | null = null;
 
 async function bootstrap(): Promise<Express> {
-  // @nestjs/* v12 ships as ESM-only, so load them with dynamic import() to
-  // avoid ERR_REQUIRE_ESM when @vercel/node compiles this file to CommonJS.
-  const [{ NestFactory }, { ExpressAdapter }, { ValidationPipe }, appModuleMod] = await Promise.all([
-    import('@nestjs/core'),
-    import('@nestjs/platform-express'),
-    import('@nestjs/common'),
-    import('../dist/app.module.js' as string),
-  ]);
-  const { AppModule } = appModuleMod as { AppModule: unknown };
-  const { urlencoded, json } = express;
-
   const expressApp = express();
-  const nest = await NestFactory.create(AppModule as never, new ExpressAdapter(expressApp), {
+  const nest = await NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
     logger: ['error', 'warn', 'log'],
   });
   nest.use(urlencoded({ extended: true }));
