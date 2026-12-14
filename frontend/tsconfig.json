@@ -5,7 +5,6 @@
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
-    "strictPropertyInitialization": false,
     "noEmit": true,
     "esModuleInterop": true,
     "module": "esnext",
@@ -14,16 +13,13 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "incremental": true,
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true,
     "plugins": [
       {
         "name": "next"
       }
     ],
     "paths": {
-      "@/*": ["./*"],
-      "@backend/*": ["../backend/src/*"]
+      "@/*": ["./*"]
     }
   },
   "include": [
@@ -32,8 +28,7 @@
     "**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
-    "**/*.mts",
-    "../backend/src/**/*.ts"
+    "**/*.mts"
   ],
-  "exclude": ["node_modules", "../backend/src/**/*.spec.ts"]
+  "exclude": ["node_modules"]
 }
