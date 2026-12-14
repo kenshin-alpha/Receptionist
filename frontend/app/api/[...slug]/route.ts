@@ -6,20 +6,31 @@ let cachedApp: any = null;
 let bootPromise: Promise<any> | null = null;
 
 async function bootstrap(): Promise<any> {
-  const { createRequire } = await import('module');
-  const path = await import('path');
-  const nodeRequire = createRequire(path.join(process.cwd(), 'noop.js'));
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const realRequire: NodeRequire = (0, eval)('require');
+  const path = realRequire('path');
 
-  nodeRequire('reflect-metadata');
-  const express = nodeRequire('express');
-  const { NestFactory } = nodeRequire('@nestjs/core');
-  const { ExpressAdapter } = nodeRequire('@nestjs/platform-express');
-  const { ValidationPipe } = nodeRequire('@nestjs/common');
-  // Resolve backend dist via the frontend's node_modules path, outside
-  // Turbopack's static analysis (which was bundling decorator entities
-  // and emitting "Cannot access 'l' before initialization").
-  const backendRoot = path.join(process.cwd(), '..', 'backend', 'dist');
-  const { AppModule } = nodeRequire(path.join(backendRoot, 'app.module.js'));
+  const cwd = process.cwd();
+  const candidates = [
+    path.join(cwd, 'backend', 'dist', 'app.module.js'),
+    path.join(cwd, '..', 'backend', 'dist', 'app.module.js'),
+    path.join('/var/task', 'backend', 'dist', 'app.module.js'),
+  ];
+  let backendPath: string | null = null;
+  const fs = realRequire('fs');
+  for (const p of candidates) {
+    if (fs.existsSync(p)) { backendPath = p; break; }
+  }
+  if (!backendPath) {
+    throw new Error(`backend/dist/app.module.js not found. cwd=${cwd}. Tried: ${candidates.join(' | ')}`);
+  }
+
+  realRequire('reflect-metadata');
+  const express = realRequire('express');
+  const { NestFactory } = realRequire('@nestjs/core');
+  const { ExpressAdapter } = realRequire('@nestjs/platform-express');
+  const { ValidationPipe } = realRequire('@nestjs/common');
+  const { AppModule } = realRequire(backendPath);
 
   const expressApp = express();
   const nest = await NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
@@ -64,8 +75,10 @@ async function handle(req: Request): Promise<Response> {
   }
 
   try {
-    const { IncomingMessage, ServerResponse } = await import('http');
-    const { Socket } = await import('net');
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    const realRequire: NodeRequire = (0, eval)('require');
+    const { IncomingMessage, ServerResponse } = realRequire('http');
+    const { Socket } = realRequire('net');
 
     const url = new URL(req.url);
     let pathname = url.pathname;
