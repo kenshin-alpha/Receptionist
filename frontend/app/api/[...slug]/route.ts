@@ -1,3 +1,9 @@
+import 'reflect-metadata';
+import expressDefault from 'express';
+import { NestFactory as NestFactoryImport } from '@nestjs/core';
+import { ExpressAdapter as ExpressAdapterImport } from '@nestjs/platform-express';
+import { ValidationPipe as ValidationPipeImport } from '@nestjs/common';
+
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -9,15 +15,16 @@ async function bootstrap(): Promise<any> {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   const realRequire: NodeRequire = (0, eval)('require');
   const path = realRequire('path');
+  const fs = realRequire('fs');
 
   const cwd = process.cwd();
   const candidates = [
     path.join(cwd, 'backend', 'dist', 'app.module.js'),
     path.join(cwd, '..', 'backend', 'dist', 'app.module.js'),
     path.join('/var/task', 'backend', 'dist', 'app.module.js'),
+    path.join('/var/task', 'frontend', '..', 'backend', 'dist', 'app.module.js'),
   ];
   let backendPath: string | null = null;
-  const fs = realRequire('fs');
   for (const p of candidates) {
     if (fs.existsSync(p)) { backendPath = p; break; }
   }
@@ -25,11 +32,10 @@ async function bootstrap(): Promise<any> {
     throw new Error(`backend/dist/app.module.js not found. cwd=${cwd}. Tried: ${candidates.join(' | ')}`);
   }
 
-  realRequire('reflect-metadata');
-  const express = realRequire('express');
-  const { NestFactory } = realRequire('@nestjs/core');
-  const { ExpressAdapter } = realRequire('@nestjs/platform-express');
-  const { ValidationPipe } = realRequire('@nestjs/common');
+  const express = (expressDefault as any);
+  const NestFactory = NestFactoryImport;
+  const ExpressAdapter = ExpressAdapterImport;
+  const ValidationPipe = ValidationPipeImport;
   const { AppModule } = realRequire(backendPath);
 
   const expressApp = express();
