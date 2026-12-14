@@ -1,4 +1,7 @@
 import 'reflect-metadata';
+// Static imports so @vercel/node's ncc tracer bundles them.
+// typeorm loads the pg driver lazily via require(), which ncc won't follow.
+import 'pg';
 import type { IncomingMessage, ServerResponse } from 'http';
 import express, { urlencoded, json } from 'express';
 import type { Express } from 'express';
