@@ -1,16 +1,12 @@
-import 'reflect-metadata';
-import { IncomingMessage, ServerResponse } from 'http';
-import { Socket } from 'net';
-import type { Express } from 'express';
-
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 
-let cachedApp: Express | null = null;
-let bootPromise: Promise<Express> | null = null;
+let cachedApp: any = null;
+let bootPromise: Promise<any> | null = null;
 
-async function bootstrap(): Promise<Express> {
+async function bootstrap(): Promise<any> {
+  await import('reflect-metadata');
   const expressMod = await import('express');
   const express = (expressMod as any).default ?? expressMod;
   const { NestFactory } = await import('@nestjs/core');
@@ -38,7 +34,7 @@ async function bootstrap(): Promise<Express> {
   return expressApp;
 }
 
-async function getApp(): Promise<Express> {
+async function getApp(): Promise<any> {
   if (cachedApp) return cachedApp;
   if (!bootPromise) bootPromise = bootstrap();
   cachedApp = await bootPromise;
@@ -46,7 +42,7 @@ async function getApp(): Promise<Express> {
 }
 
 async function handle(req: Request): Promise<Response> {
-  let app: Express;
+  let app: any;
   try {
     app = await getApp();
   } catch (err: any) {
@@ -54,89 +50,103 @@ async function handle(req: Request): Promise<Response> {
       JSON.stringify({
         error: 'bootstrap_failed',
         message: err?.message ?? String(err),
-        stack: err?.stack ?? null,
+        stack: (err?.stack ?? '').split('\n').slice(0, 20).join('\n'),
       }),
       { status: 500, headers: { 'content-type': 'application/json' } },
     );
   }
-  const url = new URL(req.url);
-  let pathname = url.pathname;
-  if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
-  else if (pathname === '/api') pathname = '/';
 
-  const bodyBuf =
-    req.method === 'GET' || req.method === 'HEAD'
-      ? Buffer.alloc(0)
-      : Buffer.from(await req.arrayBuffer());
+  try {
+    const { IncomingMessage, ServerResponse } = await import('http');
+    const { Socket } = await import('net');
 
-  const socket = new Socket();
-  const nodeReq = new IncomingMessage(socket);
-  nodeReq.method = req.method;
-  nodeReq.url = pathname + url.search;
-  const headers: Record<string, string> = {};
-  req.headers.forEach((value, key) => {
-    headers[key] = value;
-  });
-  if (bodyBuf.length && !headers['content-length']) {
-    headers['content-length'] = String(bodyBuf.length);
-  }
-  nodeReq.headers = headers;
-  (nodeReq as any).push(bodyBuf);
-  (nodeReq as any).push(null);
+    const url = new URL(req.url);
+    let pathname = url.pathname;
+    if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
+    else if (pathname === '/api') pathname = '/';
 
-  return new Promise<Response>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const nodeRes = new ServerResponse(nodeReq);
+    const bodyBuf =
+      req.method === 'GET' || req.method === 'HEAD'
+        ? Buffer.alloc(0)
+        : Buffer.from(await req.arrayBuffer());
 
-    nodeRes.write = ((chunk: any, ...args: any[]) => {
-      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      const cb = args.find((a) => typeof a === 'function');
-      if (cb) cb();
-      return true;
-    }) as any;
-
-    nodeRes.end = ((chunk?: any, ...args: any[]) => {
-      if (chunk && typeof chunk !== 'function') {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-      const outHeaders = new Headers();
-      const raw = nodeRes.getHeaders();
-      for (const [key, value] of Object.entries(raw)) {
-        if (value === undefined) continue;
-        if (Array.isArray(value)) {
-          for (const v of value) outHeaders.append(key, String(v));
-        } else {
-          outHeaders.set(key, String(value));
-        }
-      }
-      resolve(
-        new Response(chunks.length ? Buffer.concat(chunks) : null, {
-          status: nodeRes.statusCode || 200,
-          statusText: nodeRes.statusMessage,
-          headers: outHeaders,
-        }),
-      );
-      const cb = [chunk, ...args].find((a) => typeof a === 'function');
-      if (cb) (cb as () => void)();
-      return nodeRes as any;
-    }) as any;
-
-    try {
-      (app as any)(nodeReq, nodeRes);
-    } catch (err: any) {
-      const body = JSON.stringify({
-        error: 'dispatch_failed',
-        message: err?.message ?? String(err),
-        stack: err?.stack ?? null,
-      });
-      resolve(
-        new Response(body, {
-          status: 500,
-          headers: { 'content-type': 'application/json' },
-        }),
-      );
+    const socket = new Socket();
+    const nodeReq = new IncomingMessage(socket);
+    nodeReq.method = req.method;
+    nodeReq.url = pathname + url.search;
+    const headers: Record<string, string> = {};
+    req.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+    if (bodyBuf.length && !headers['content-length']) {
+      headers['content-length'] = String(bodyBuf.length);
     }
-  });
+    nodeReq.headers = headers;
+    (nodeReq as any).push(bodyBuf);
+    (nodeReq as any).push(null);
+
+    return await new Promise<Response>((resolve) => {
+      const chunks: Buffer[] = [];
+      const nodeRes = new ServerResponse(nodeReq);
+
+      nodeRes.write = ((chunk: any, ...args: any[]) => {
+        if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const cb = args.find((a) => typeof a === 'function');
+        if (cb) cb();
+        return true;
+      }) as any;
+
+      nodeRes.end = ((chunk?: any, ...args: any[]) => {
+        if (chunk && typeof chunk !== 'function') {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const outHeaders = new Headers();
+        const raw = nodeRes.getHeaders();
+        for (const [key, value] of Object.entries(raw)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const v of value) outHeaders.append(key, String(v));
+          } else {
+            outHeaders.set(key, String(value));
+          }
+        }
+        resolve(
+          new Response(chunks.length ? Buffer.concat(chunks) : null, {
+            status: nodeRes.statusCode || 200,
+            statusText: nodeRes.statusMessage,
+            headers: outHeaders,
+          }),
+        );
+        const cb = [chunk, ...args].find((a) => typeof a === 'function');
+        if (cb) (cb as () => void)();
+        return nodeRes as any;
+      }) as any;
+
+      try {
+        app(nodeReq, nodeRes);
+      } catch (err: any) {
+        resolve(
+          new Response(
+            JSON.stringify({
+              error: 'dispatch_sync_throw',
+              message: err?.message ?? String(err),
+              stack: (err?.stack ?? '').split('\n').slice(0, 20).join('\n'),
+            }),
+            { status: 500, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+      }
+    });
+  } catch (err: any) {
+    return new Response(
+      JSON.stringify({
+        error: 'adapter_failed',
+        message: err?.message ?? String(err),
+        stack: (err?.stack ?? '').split('\n').slice(0, 20).join('\n'),
+      }),
+      { status: 500, headers: { 'content-type': 'application/json' } },
+    );
+  }
 }
 
 export async function GET(req: Request) {
