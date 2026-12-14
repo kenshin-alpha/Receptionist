@@ -1,12 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "npm install && npm install --prefix ../backend --no-audit --no-fund",
-  "functions": {
-    "api/[[...path]].ts": {
-      "maxDuration": 30
-    }
-  },
-  "rewrites": [
-    { "source": "/api/:path*", "destination": "/api" }
-  ]
+  "installCommand": "npm install && npm install --prefix ../backend --no-audit --no-fund"
 }
