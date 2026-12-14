@@ -1,0 +1,140 @@
+import 'reflect-metadata';
+import { IncomingMessage, ServerResponse } from 'http';
+import { Socket } from 'net';
+import type { Express } from 'express';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+export const maxDuration = 30;
+
+let cachedApp: Express | null = null;
+let bootPromise: Promise<Express> | null = null;
+
+async function bootstrap(): Promise<Express> {
+  const expressMod = await import('express');
+  const express = (expressMod as any).default ?? expressMod;
+  const { NestFactory } = await import('@nestjs/core');
+  const { ExpressAdapter } = await import('@nestjs/platform-express');
+  const { ValidationPipe } = await import('@nestjs/common');
+  const { AppModule } = await import('../../../../backend/src/app.module');
+
+  const expressApp = express();
+  const nest = await NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
+    logger: ['error', 'warn', 'log'],
+  });
+  nest.use(express.urlencoded({ extended: true }));
+  nest.use(
+    express.json({
+      verify: (req: any, _res: any, buf: Buffer) => {
+        const u: string = req.originalUrl || req.url || '';
+        if (u.includes('/payments/webhook')) req.rawBody = buf;
+      },
+    }),
+  );
+  nest.useGlobalPipes(
+    new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+  );
+  await nest.init();
+  return expressApp;
+}
+
+async function getApp(): Promise<Express> {
+  if (cachedApp) return cachedApp;
+  if (!bootPromise) bootPromise = bootstrap();
+  cachedApp = await bootPromise;
+  return cachedApp;
+}
+
+async function handle(req: Request): Promise<Response> {
+  const app = await getApp();
+  const url = new URL(req.url);
+  let pathname = url.pathname;
+  if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
+  else if (pathname === '/api') pathname = '/';
+
+  const bodyBuf =
+    req.method === 'GET' || req.method === 'HEAD'
+      ? Buffer.alloc(0)
+      : Buffer.from(await req.arrayBuffer());
+
+  const socket = new Socket();
+  const nodeReq = new IncomingMessage(socket);
+  nodeReq.method = req.method;
+  nodeReq.url = pathname + url.search;
+  const headers: Record<string, string> = {};
+  req.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
+  if (bodyBuf.length && !headers['content-length']) {
+    headers['content-length'] = String(bodyBuf.length);
+  }
+  nodeReq.headers = headers;
+  (nodeReq as any).push(bodyBuf);
+  (nodeReq as any).push(null);
+
+  return new Promise<Response>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const nodeRes = new ServerResponse(nodeReq);
+
+    nodeRes.write = ((chunk: any, ...args: any[]) => {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      const cb = args.find((a) => typeof a === 'function');
+      if (cb) cb();
+      return true;
+    }) as any;
+
+    nodeRes.end = ((chunk?: any, ...args: any[]) => {
+      if (chunk && typeof chunk !== 'function') {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const outHeaders = new Headers();
+      const raw = nodeRes.getHeaders();
+      for (const [key, value] of Object.entries(raw)) {
+        if (value === undefined) continue;
+        if (Array.isArray(value)) {
+          for (const v of value) outHeaders.append(key, String(v));
+        } else {
+          outHeaders.set(key, String(value));
+        }
+      }
+      resolve(
+        new Response(chunks.length ? Buffer.concat(chunks) : null, {
+          status: nodeRes.statusCode || 200,
+          statusText: nodeRes.statusMessage,
+          headers: outHeaders,
+        }),
+      );
+      const cb = [chunk, ...args].find((a) => typeof a === 'function');
+      if (cb) (cb as () => void)();
+      return nodeRes as any;
+    }) as any;
+
+    try {
+      (app as any)(nodeReq, nodeRes);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+export async function GET(req: Request) {
+  return handle(req);
+}
+export async function POST(req: Request) {
+  return handle(req);
+}
+export async function PUT(req: Request) {
+  return handle(req);
+}
+export async function PATCH(req: Request) {
+  return handle(req);
+}
+export async function DELETE(req: Request) {
+  return handle(req);
+}
+export async function OPTIONS(req: Request) {
+  return handle(req);
+}
+export async function HEAD(req: Request) {
+  return handle(req);
+}
