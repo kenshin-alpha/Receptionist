@@ -6,3 +6,4 @@ frontend/out
 *.log
 .DS_Store
 .next
+backend/tsconfig.build.tsbuildinfo
