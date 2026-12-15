@@ -1,5 +1,7 @@
 import {
+    BadRequestException,
     Body,
+    ConflictException,
     Controller,
     Get,
     Post,
@@ -12,7 +14,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createHash } from 'crypto';
-import { IsString } from 'class-validator';
+import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
 
 import { Clinic } from '../entities/clinic.entity';
@@ -22,6 +24,22 @@ import { ClinicGuard, ClinicId } from './clinic.guard';
 class LoginDto {
     @IsString() slug: string;
     @IsString() password: string;
+}
+
+class SignupDto {
+    @IsString() @MinLength(2) @MaxLength(80) name: string;
+
+    @IsString()
+    @MinLength(3)
+    @MaxLength(40)
+    @Matches(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, {
+        message: 'slug must be lowercase letters, digits, and dashes',
+    })
+    slug: string;
+
+    @IsString() @MinLength(8) @MaxLength(200) password: string;
+
+    @IsOptional() @IsString() @MaxLength(60) timezone?: string;
 }
 
 @Controller('auth')
@@ -42,6 +60,39 @@ export class AuthController {
         if (!clinic || !clinic.passwordHash) throw new UnauthorizedException();
         const hash = createHash('sha256').update(body.password).digest('hex');
         if (hash !== clinic.passwordHash) throw new UnauthorizedException();
+
+        const cookie = makeSessionCookie(clinic.id, this.config.getOrThrow('SESSION_SECRET'));
+        const isProd = process.env.NODE_ENV === 'production';
+        res.cookie(SESSION_COOKIE, cookie, {
+            httpOnly: true,
+            sameSite: isProd ? 'none' : 'lax',
+            secure: isProd,
+            path: '/',
+            maxAge: 1000 * 60 * 60 * 24 * 7,
+        });
+        return { id: clinic.id, slug: clinic.slug, name: clinic.name };
+    }
+
+    @Post('signup')
+    async signup(@Body() body: SignupDto, @Res({ passthrough: true }) res: Response) {
+        const existing = await this.clinics.findOne({ where: { slug: body.slug } });
+        if (existing) throw new ConflictException('Slug already taken');
+
+        const passwordHash = createHash('sha256').update(body.password).digest('hex');
+        const clinic = this.clinics.create({
+            name: body.name,
+            slug: body.slug,
+            passwordHash,
+            timezone: body.timezone || 'Europe/Dublin',
+            depositCents: 0,
+        });
+
+        try {
+            await this.clinics.save(clinic);
+        } catch (err: any) {
+            if (err?.code === '23505') throw new ConflictException('Slug already taken');
+            throw new BadRequestException('Could not create account');
+        }
 
         const cookie = makeSessionCookie(clinic.id, this.config.getOrThrow('SESSION_SECRET'));
         const isProd = process.env.NODE_ENV === 'production';
