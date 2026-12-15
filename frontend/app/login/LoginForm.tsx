@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { PUBLIC_API_URL } from '../lib/api';
 
@@ -61,7 +62,12 @@ export default function LoginForm() {
       >
         {loading ? 'Signing in…' : 'Sign in'}
       </button>
-      <p className="text-xs text-neutral-500">Dev: slug <code>grafton-dental</code>, password <code>letmein</code>.</p>
+      <p className="text-center text-xs text-neutral-500">
+        No account yet?{' '}
+        <Link href="/signup" className="text-blue-600 hover:underline">
+          Create one
+        </Link>
+      </p>
     </form>
   );
 }
