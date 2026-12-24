@@ -10,9 +10,13 @@ learning project.
   LLM chat loop with tool-calling. HMAC-signed session cookies for the
   clinic admin.
 - **Frontend** — Next.js 16 App Router, React 19, Tailwind 4.
-- **Agent** — Groq (default `openai/gpt-oss-20b`), tool-calling, four
-  tools: `check_availability`, `book_appointment`, `reschedule_appointment`,
-  `cancel_appointment`.
+- **Agent** — Four tools (`check_availability`, `book_appointment`,
+  `reschedule_appointment`, `cancel_appointment`) available via two
+  paths: Groq SDK native tool-calling (production path used by the chat
+  and WhatsApp agent, default model `openai/gpt-oss-20b`), and a Model
+  Context Protocol (MCP) server for interoperability with MCP-compatible
+  clients (Claude Desktop, IDEs, other LLMs). Both paths share the same
+  tool implementations — see [`backend/src/mcp/README.md`](backend/src/mcp/README.md).
 - **Ops** — Postgres in Docker; multi-stage Dockerfiles for both apps.
 
 ## Layout
