@@ -33,12 +33,14 @@ function makeService(appointments: any[]) {
     return { svc: new AgentService(config, booking, convos, apptRepo), booking };
 }
 
+const APPT_ID = '11111111-1111-4111-8111-111111111111';
+
 describe('AgentService.runTool tenant+patient isolation', () => {
     it('cancel refuses an appointment from a different clinic', async () => {
         const { svc, booking } = makeService([
-            { id: 'a1', clinic: { id: 'clinic-OTHER' }, patient: { id: 'patient-A' } },
+            { id: APPT_ID, clinic: { id: 'clinic-OTHER' }, patient: { id: 'patient-A' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: 'a1' });
+        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: APPT_ID });
         expect(result.ok).toBe(false);
         expect(result.result.error).toMatch(/not found for this patient/);
         expect(booking.cancel).not.toHaveBeenCalled();
@@ -46,9 +48,9 @@ describe('AgentService.runTool tenant+patient isolation', () => {
 
     it('cancel refuses an appointment belonging to a different patient', async () => {
         const { svc, booking } = makeService([
-            { id: 'a1', clinic: { id: 'clinic-A' }, patient: { id: 'patient-OTHER' } },
+            { id: APPT_ID, clinic: { id: 'clinic-A' }, patient: { id: 'patient-OTHER' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: 'a1' });
+        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: APPT_ID });
         expect(result.ok).toBe(false);
         expect(result.result.error).toMatch(/not found for this patient/);
         expect(booking.cancel).not.toHaveBeenCalled();
@@ -56,10 +58,10 @@ describe('AgentService.runTool tenant+patient isolation', () => {
 
     it('reschedule refuses a cross-patient appointment', async () => {
         const { svc, booking } = makeService([
-            { id: 'a1', clinic: { id: 'clinic-A' }, patient: { id: 'patient-OTHER' } },
+            { id: APPT_ID, clinic: { id: 'clinic-A' }, patient: { id: 'patient-OTHER' } },
         ]);
         const result = await (svc as any).runTool(CTX, 'reschedule_appointment', {
-            appointmentId: 'a1',
+            appointmentId: APPT_ID,
             newStartsAtUtc: '2027-01-05T10:00:00Z',
         });
         expect(result.ok).toBe(false);
@@ -68,11 +70,11 @@ describe('AgentService.runTool tenant+patient isolation', () => {
 
     it('cancel allows the patient’s own appointment', async () => {
         const { svc, booking } = makeService([
-            { id: 'a1', clinic: { id: 'clinic-A' }, patient: { id: 'patient-A' } },
+            { id: APPT_ID, clinic: { id: 'clinic-A' }, patient: { id: 'patient-A' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: 'a1' });
+        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: APPT_ID });
         expect(result.ok).toBe(true);
-        expect(booking.cancel).toHaveBeenCalledWith('a1');
+        expect(booking.cancel).toHaveBeenCalledWith(APPT_ID);
     });
 
     it('rejects non-UUID args before touching the repo', async () => {
