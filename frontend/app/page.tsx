@@ -7,9 +7,6 @@ export default function WelcomePage() {
     <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950">
       <main className="mx-auto max-w-3xl px-4 py-14 sm:px-6 sm:py-20">
         <header className="text-center">
-          <p className="mb-3 text-xs font-medium uppercase tracking-wider text-neutral-500">
-            Portfolio project
-          </p>
           <h1 className="text-4xl font-semibold tracking-tight text-neutral-900 sm:text-5xl dark:text-neutral-100">
             AI Receptionist
           </h1>
