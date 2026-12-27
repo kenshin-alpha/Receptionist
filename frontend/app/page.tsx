@@ -8,7 +8,7 @@ export default function WelcomePage() {
           AI Receptionist
         </h1>
         <p className="mt-4 text-base text-neutral-600 dark:text-neutral-400">
-          Let an AI handle bookings, reminders, and patient chat for your clinic — on WhatsApp and the web.
+          Let an AI handle bookings and patient chat for your clinic — on WhatsApp and the web.
         </p>
 
         <div className="mt-10 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
@@ -27,8 +27,8 @@ export default function WelcomePage() {
         </div>
 
         <ul className="mx-auto mt-12 grid max-w-md gap-3 text-left text-sm text-neutral-600 dark:text-neutral-400">
-          <li>• Automated appointment booking and reminders</li>
-          <li>• Multi-practitioner scheduling with deposits</li>
+          <li>• Automated appointment booking across WhatsApp and the web</li>
+          <li>• Multi-practitioner scheduling with optional deposits</li>
           <li>• Live chat with every patient in one inbox</li>
         </ul>
       </div>
