@@ -6,6 +6,7 @@ import { Practitioner } from '../entities/practitioner.entity';
 import { Service } from '../entities/service.entity';
 import { Patient } from '../entities/patient.entity';
 import { Appointment } from '../entities/appointment.entity';
+import { hashPassword } from '../auth/password';
 
 @Injectable()
 export class SeederService {
@@ -14,15 +15,50 @@ export class SeederService {
   constructor(private readonly dataSource: DataSource) {}
 
   async seed() {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PROD_SEED !== 'true') {
+      throw new Error(
+        'Refusing to seed in production. Set ALLOW_PROD_SEED=true if you really mean it.',
+      );
+    }
+    const seedPassword = process.env.SEED_PASSWORD;
+    if (!seedPassword) {
+      throw new Error(
+        'SEED_PASSWORD env var is required. Seeding refuses to run without one so the dev login is not a known string.',
+      );
+    }
+
     this.logger.log('Seeding database...');
 
     await this.wipe();
-    const clinic = await this.insertClinic();
+    const clinic = await this.insertClinic(seedPassword);
     await this.insertHours(clinic);
     const practitioners = await this.insertPractitioners(clinic);
     const services = await this.insertServices(clinic);
     const patients = await this.insertPatients(clinic);
     await this.insertAppointments(clinic, practitioners[0], services, patients);
+
+    // Seed a separate demo clinic used by the public "Try it" chat.
+    // No deposit, fake-only data, logged-out login is possible via SEED_PASSWORD
+    // only; the demo chat endpoint does not need a login at all.
+    const demo = await this.dataSource.getRepository(Clinic).save(
+      this.dataSource.getRepository(Clinic).create({
+        name: 'Riverside Demo Clinic',
+        slug: 'demo-clinic',
+        passwordHash: await hashPassword(seedPassword),
+        timezone: 'Europe/Dublin',
+        depositCents: 0,
+      }),
+    );
+    await this.insertHours(demo);
+    const demoPracts = await this.dataSource.getRepository(Practitioner).save([
+      this.dataSource.getRepository(Practitioner).create({ clinic: demo, name: 'Dr Avery' }),
+      this.dataSource.getRepository(Practitioner).create({ clinic: demo, name: 'Dr Patel' }),
+    ]);
+    await this.dataSource.getRepository(Service).save([
+      this.dataSource.getRepository(Service).create({ clinic: demo, name: 'Consultation', durationMinutes: 30, priceCents: 0 }),
+      this.dataSource.getRepository(Service).create({ clinic: demo, name: 'Follow-up',    durationMinutes: 20, priceCents: 0 }),
+    ]);
+    this.logger.log(`Demo clinic seeded with ${demoPracts.length} practitioners`);
 
     this.logger.log('Seed complete.');
   }
@@ -33,12 +69,12 @@ export class SeederService {
     await em.query('TRUNCATE appointments, patients, services, clinic_hours, practitioners, clinics CASCADE;');
   }
 
-  private async insertClinic() {
+  private async insertClinic(password: string) {
     const repo = this.dataSource.getRepository(Clinic);
     const clinic = repo.create({
       name: 'Grafton Dental',
       slug: 'grafton-dental',
-      passwordHash: require('crypto').createHash('sha256').update('letmein').digest('hex'),
+      passwordHash: await hashPassword(password),
       timezone: 'Europe/Dublin',
       depositCents: 2000,
     });

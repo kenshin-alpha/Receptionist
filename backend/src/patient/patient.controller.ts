@@ -3,11 +3,13 @@ import {
     Body,
     Controller,
     Get,
+    Header,
     NotFoundException,
     Param,
     Post,
     Query,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { IsDateString, IsString, IsUUID, Matches, IsOptional } from 'class-validator';
@@ -17,6 +19,9 @@ import { Patient } from '../entities/patient.entity';
 import { Service } from '../entities/service.entity';
 import { Practitioner } from '../entities/practitioner.entity';
 import { BookingService } from '../booking/booking.service';
+import { makePaymentToken } from '../payments/payment-token';
+import { RateLimit, RateLimitGuard } from '../common/rate-limit';
+import { UseGuards } from '@nestjs/common';
 
 class PublicBookDto {
     @IsUUID() serviceId: string;
@@ -35,9 +40,11 @@ export class PatientController {
         @InjectRepository(Service) private readonly services: Repository<Service>,
         @InjectRepository(Practitioner) private readonly practs: Repository<Practitioner>,
         private readonly booking: BookingService,
+        private readonly config: ConfigService,
     ) {}
 
     @Get()
+    @Header('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400')
     async info(@Param('slug') slug: string) {
         const clinic = await this.clinics.findOne({ where: { slug } });
         if (!clinic) throw new NotFoundException();
@@ -62,6 +69,7 @@ export class PatientController {
         if (!serviceId || !from || !to) throw new BadRequestException('Missing query params');
         const clinic = await this.clinics.findOne({ where: { slug } });
         if (!clinic) throw new NotFoundException();
+        await this.assertServiceInClinic(serviceId, clinic.id);
         return this.booking.getAvailableSlots({
             clinicId: clinic.id,
             serviceId,
@@ -70,10 +78,17 @@ export class PatientController {
         });
     }
 
+    @UseGuards(RateLimitGuard)
+    @RateLimit({ name: 'public-book', limit: 10, windowSec: 600 })
     @Post('book')
     async book(@Param('slug') slug: string, @Body() body: PublicBookDto) {
         const clinic = await this.clinics.findOne({ where: { slug } });
         if (!clinic) throw new NotFoundException();
+
+        await Promise.all([
+            this.assertServiceInClinic(body.serviceId, clinic.id),
+            this.assertPractitionerInClinic(body.practitionerId, clinic.id),
+        ]);
 
         let patient = await this.patients.findOne({
             where: { clinic: { id: clinic.id }, phone: body.phone },
@@ -97,9 +112,10 @@ export class PatientController {
             startsAtUtc: new Date(body.startsAtUtc),
         });
 
-        if (clinic.depositCents > 0) {
-
-        }
+        const paymentToken =
+            clinic.depositCents > 0
+                ? makePaymentToken(appt.id, this.config.getOrThrow('SESSION_SECRET'))
+                : undefined;
 
         return {
             appointmentId: appt.id,
@@ -107,6 +123,17 @@ export class PatientController {
             endsAt: appt.endsAt,
             patient: { id: patient.id, name: patient.name },
             depositCents: clinic.depositCents,
+            paymentToken,
         };
+    }
+
+    private async assertServiceInClinic(id: string, clinicId: string) {
+        const row = await this.services.findOne({ where: { id }, relations: { clinic: true } });
+        if (!row || row.clinic.id !== clinicId) throw new NotFoundException('Service not found');
+    }
+
+    private async assertPractitionerInClinic(id: string, clinicId: string) {
+        const row = await this.practs.findOne({ where: { id }, relations: { clinic: true } });
+        if (!row || row.clinic.id !== clinicId) throw new NotFoundException('Practitioner not found');
     }
 }

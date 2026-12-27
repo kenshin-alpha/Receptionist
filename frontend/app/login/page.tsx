@@ -1,4 +1,7 @@
+import type { Metadata } from 'next';
 import LoginForm from './LoginForm';
+
+export const metadata: Metadata = { title: 'Clinic sign-in' };
 
 export default function LoginPage() {
   return (

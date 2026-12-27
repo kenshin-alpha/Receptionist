@@ -1,6 +1,7 @@
 import {
     Body,
     Controller,
+    ForbiddenException,
     Get,
     Headers,
     Logger,
@@ -11,14 +12,16 @@ import {
     BadRequestException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { IsUUID } from 'class-validator';
+import { IsString, IsUUID } from 'class-validator';
 import type { Request } from 'express';
 import Stripe from 'stripe';
 
 import { PaymentsService } from './payments.service';
+import { readPaymentToken } from './payment-token';
 
 class CreateIntentDto {
     @IsUUID() appointmentId: string;
+    @IsString() paymentToken: string;
 }
 
 @Controller('payments')
@@ -32,11 +35,22 @@ export class PaymentsController {
 
     @Post('create-intent')
     createIntent(@Body() body: CreateIntentDto) {
+        const signedId = readPaymentToken(body.paymentToken, this.config.getOrThrow('SESSION_SECRET'));
+        if (!signedId || signedId !== body.appointmentId) {
+            throw new ForbiddenException('Invalid payment token');
+        }
         return this.payments.createIntent(body.appointmentId);
     }
 
     @Get('status/:id')
-    status(@Param('id', new ParseUUIDPipe()) id: string) {
+    status(
+        @Param('id', new ParseUUIDPipe()) id: string,
+        @Headers('x-payment-token') token: string,
+    ) {
+        const signedId = readPaymentToken(token, this.config.getOrThrow('SESSION_SECRET'));
+        if (!signedId || signedId !== id) {
+            throw new ForbiddenException('Invalid payment token');
+        }
         return this.payments.status(id);
     }
 
@@ -57,11 +71,9 @@ export class PaymentsController {
         if (event.type === 'payment_intent.succeeded') {
             const pi = event.data.object as Stripe.PaymentIntent;
             const apptId = pi.metadata?.appointmentId;
-            if(apptId) await this.payments.markPaid(apptId);
-        }       
+            if (apptId) await this.payments.markPaid(apptId);
+        }
 
         return { received: true };
-
-
     }
 }

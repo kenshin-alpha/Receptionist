@@ -1,12 +1,30 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import Groq from 'groq-sdk';
 import { BookingService } from '../booking/booking.service';
 import { tools } from './tools';
 import { buildSystemPrompt } from './system-prompt';
 import { AgentContext, AgentReply, ChatMessage } from './types';
+import { Appointment } from '../entities/appointment.entity';
 import { Conversation } from '../entities/conversation.entity';
 import { ConversationsService } from '../conversations/conversations.service';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function requireUuid(name: string, v: unknown): string {
+    if (typeof v !== 'string' || !UUID_RE.test(v)) {
+        throw new Error(`${name} must be a UUID`);
+    }
+    return v;
+}
+function requireIsoDate(name: string, v: unknown): Date {
+    if (typeof v !== 'string') throw new Error(`${name} must be an ISO date string`);
+    const d = new Date(v);
+    if (isNaN(d.getTime())) throw new Error(`${name} must be a valid ISO date`);
+    return d;
+}
 
 const MAX_TOOL_ITERATIONS = 6;
 
@@ -21,6 +39,7 @@ export class AgentService {
         config: ConfigService,
         private readonly booking: BookingService,
         private readonly conversations: ConversationsService,
+        @InjectRepository(Appointment) private readonly appointments: Repository<Appointment>,
     ) {
         this.apiKey = config.get<string>('GROQ_API_KEY');
         this.model = config.get<string>('GROQ_MODEL') ?? 'openai/gpt-oss-20b';
@@ -126,22 +145,31 @@ export class AgentService {
         try {
             switch (name) {
                 case 'check_availability': {
+                    const serviceId = requireUuid('serviceId', args.serviceId);
+                    const practitionerId = args.practitionerId
+                        ? requireUuid('practitionerId', args.practitionerId)
+                        : undefined;
+                    const fromUtc = requireIsoDate('fromUtc', args.fromUtc);
+                    const toUtc = requireIsoDate('toUtc', args.toUtc);
                     const slots = await this.booking.getAvailableSlots({
                         clinicId: ctx.clinicId,
-                        practitionerId: args.practitionerId,
-                        serviceId: args.serviceId,
-                        fromUtc: new Date(args.fromUtc),
-                        toUtc: new Date(args.toUtc),
+                        practitionerId,
+                        serviceId,
+                        fromUtc,
+                        toUtc,
                     });
                     return { ok: true, result: { slots: slots.slice(0, 20) } };
                 }
                 case 'book_appointment': {
+                    const serviceId = requireUuid('serviceId', args.serviceId);
+                    const practitionerId = requireUuid('practitionerId', args.practitionerId);
+                    const startsAtUtc = requireIsoDate('startsAtUtc', args.startsAtUtc);
                     const appt = await this.booking.book({
                         clinicId: ctx.clinicId,
-                        practitionerId: args.practitionerId,
+                        practitionerId,
                         patientId: ctx.patientId,
-                        serviceId: args.serviceId,
-                        startsAtUtc: new Date(args.startsAtUtc),
+                        serviceId,
+                        startsAtUtc,
                     });
                     return {
                         ok: true,
@@ -149,14 +177,16 @@ export class AgentService {
                     };
                 }
                 case 'reschedule_appointment': {
-                    const appt = await this.booking.reschedule(
-                        args.appointmentId,
-                        new Date(args.newStartsAtUtc),
-                    );
+                    const appointmentId = requireUuid('appointmentId', args.appointmentId);
+                    const newStartsAt = requireIsoDate('newStartsAtUtc', args.newStartsAtUtc);
+                    await this.assertAppointmentForPatient(appointmentId, ctx);
+                    const appt = await this.booking.reschedule(appointmentId, newStartsAt);
                     return { ok: true, result: { appointmentId: appt.id, startsAt: appt.startsAt } };
                 }
                 case 'cancel_appointment': {
-                    const appt = await this.booking.cancel(args.appointmentId);
+                    const appointmentId = requireUuid('appointmentId', args.appointmentId);
+                    await this.assertAppointmentForPatient(appointmentId, ctx);
+                    const appt = await this.booking.cancel(appointmentId);
                     return { ok: true, result: { appointmentId: appt.id, status: appt.status } };
                 }
                 default:
@@ -167,6 +197,16 @@ export class AgentService {
                 ok: false,
                 result: { error: err?.response?.message ?? err?.message ?? 'Tool failed' },
             };
+        }
+    }
+
+    private async assertAppointmentForPatient(id: string, ctx: AgentContext) {
+        const row = await this.appointments.findOne({
+            where: { id },
+            relations: { clinic: true, patient: true },
+        });
+        if (!row || row.clinic.id !== ctx.clinicId || row.patient.id !== ctx.patientId) {
+            throw new Error('Appointment not found for this patient');
         }
     }
 }
