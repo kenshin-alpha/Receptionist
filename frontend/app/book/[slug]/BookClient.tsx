@@ -6,12 +6,59 @@ import DepositStep from './DepositStep';
 
 type Info = { clinic: Clinic; services: Service[]; practitioners: Practitioner[] };
 
+type MergedSlot = {
+  startsAt: string;
+  endsAt: string;
+  practitionerIds: string[];
+  practitionerNames: string[];
+};
+
+function dayKey(iso: string, tz: string) {
+  return new Date(iso).toLocaleDateString('en-IE', {
+    timeZone: tz,
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+  });
+}
+
+function timeLabel(iso: string, tz: string) {
+  return new Date(iso).toLocaleTimeString('en-IE', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function mergeByTime(slots: Slot[], practitionerFilter: string | null): MergedSlot[] {
+  const filtered = practitionerFilter ? slots.filter((s) => s.practitionerId === practitionerFilter) : slots;
+  const by = new Map<string, MergedSlot>();
+  for (const s of filtered) {
+    const key = s.startsAt as unknown as string;
+    const existing = by.get(key);
+    if (existing) {
+      existing.practitionerIds.push(s.practitionerId);
+      existing.practitionerNames.push(s.practitionerName);
+    } else {
+      by.set(key, {
+        startsAt: key,
+        endsAt: s.endsAt as unknown as string,
+        practitionerIds: [s.practitionerId],
+        practitionerNames: [s.practitionerName],
+      });
+    }
+  }
+  return Array.from(by.values()).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+}
+
 export default function BookClient({ slug, info }: { slug: string; info: Info }) {
   const [step, setStep] = useState<1 | 2 | 3 | 'deposit' | 4>(1);
   const [depositAmount, setDepositAmount] = useState(0);
   const [serviceId, setServiceId] = useState<string | null>(null);
-  const [slot, setSlot] = useState<Slot | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<MergedSlot | null>(null);
+  const [practitionerFilter, setPractitionerFilter] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -25,8 +72,25 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
     [serviceId, info.services],
   );
 
-  async function pickService(id: string) {
-    setServiceId(id);
+  const merged = useMemo(() => mergeByTime(slots, practitionerFilter), [slots, practitionerFilter]);
+  const days = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const m of merged) {
+      const d = dayKey(m.startsAt, info.clinic.timezone);
+      if (!seen.has(d)) {
+        seen.add(d);
+        out.push(d);
+      }
+    }
+    return out;
+  }, [merged, info.clinic.timezone]);
+  const slotsForDay = useMemo(
+    () => (selectedDay ? merged.filter((m) => dayKey(m.startsAt, info.clinic.timezone) === selectedDay) : []),
+    [merged, selectedDay, info.clinic.timezone],
+  );
+
+  async function loadSlots(id: string) {
     setLoading(true);
     setError('');
     try {
@@ -39,53 +103,78 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
         to: to.toISOString(),
       });
       const res = await fetch(`${PUBLIC_API_URL}/public/clinics/${slug}/availability?${qs}`);
+      if (!res.ok) {
+        setError("We couldn't load times just now. Please try again in a moment.");
+        setSlots([]);
+        return;
+      }
       const list: Slot[] = await res.json();
-      setSlots(list.slice(0, 30));
-      setStep(2);
+      setSlots(list);
+      setSelectedDay(null);
+      setSelectedSlot(null);
+    } catch {
+      setError("We couldn't reach the server. Check your connection and try again.");
+      setSlots([]);
     } finally {
       setLoading(false);
     }
   }
 
+  async function pickService(id: string) {
+    setServiceId(id);
+    await loadSlots(id);
+    setStep(2);
+  }
+
   async function confirm(e: React.FormEvent) {
     e.preventDefault();
-    if (!serviceId || !slot) return;
+    if (!serviceId || !selectedSlot) return;
     setLoading(true);
     setError('');
     try {
+      // Pick the first practitioner available for the chosen slot.
+      const practitionerId = selectedSlot.practitionerIds[0];
       const res = await fetch(`${PUBLIC_API_URL}/public/clinics/${slug}/book`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           serviceId,
-          practitionerId: slot.practitionerId,
-          startsAtUtc: slot.startsAt,
+          practitionerId,
+          startsAtUtc: selectedSlot.startsAt,
           name,
           phone,
           email: email || undefined,
         }),
       });
-      if (!res.ok) {
-        setError('That slot was taken — please pick another.');
+      if (res.status === 409) {
+        setError('That time was just taken. Please pick another.');
         setStep(2);
+        setSelectedSlot(null);
+        if (serviceId) await loadSlots(serviceId);
+        return;
+      }
+      if (!res.ok) {
+        setError("We couldn't complete the booking. Please try again.");
         return;
       }
       const data = await res.json();
       setBookingId(data.appointmentId);
       setPaymentToken(data.paymentToken ?? null);
-      if(data.depositCents > 0) {
+      if (data.depositCents > 0) {
         setDepositAmount(data.depositCents);
         setStep('deposit');
       } else {
         setStep(4);
       }
+    } catch {
+      setError("We couldn't reach the server. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="mx-auto min-h-screen max-w-xl p-6">
+    <div className="mx-auto min-h-screen max-w-xl p-4 sm:p-6">
       <header className="mb-6">
         <h1 className="text-2xl font-semibold">{info.clinic.name}</h1>
         <p className="text-sm text-neutral-500">Book an appointment online.</p>
@@ -114,36 +203,85 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
 
       {step === 2 && (
         <section className="mt-6">
-          <h2 className="text-lg font-semibold">Pick a time</h2>
-          <p className="text-sm text-neutral-500">Times are shown in {info.clinic.timezone}.</p>
-          {loading && <p className="mt-4 text-sm text-neutral-500">Loading…</p>}
-          <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-3">
-            {slots.length === 0 && !loading && (
-              <p className="col-span-full text-sm text-neutral-500">No times available in the next two weeks.</p>
-            )}
-            {slots.map((s) => (
-              <button
-                key={`${s.startsAt}-${s.practitionerId}`}
-                onClick={() => {
-                  setSlot(s);
-                  setStep(3);
+          <h2 className="text-lg font-semibold">Pick a day</h2>
+          <p className="text-sm text-neutral-500">Times shown in {info.clinic.timezone}.</p>
+
+          {info.practitioners.length > 1 && (
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <span className="text-neutral-600 dark:text-neutral-400">With</span>
+              <select
+                value={practitionerFilter ?? ''}
+                onChange={(e) => {
+                  setPractitionerFilter(e.target.value || null);
+                  setSelectedDay(null);
                 }}
-                className="rounded border border-neutral-200 p-2 text-left text-sm hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
+                className="rounded border border-neutral-300 px-2 py-1 dark:border-neutral-700 dark:bg-neutral-800"
               >
-                <div>{new Date(s.startsAt).toLocaleString('en-IE', { timeZone: info.clinic.timezone, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
-                <div className="text-xs text-neutral-500">{s.practitionerName}</div>
-              </button>
-            ))}
-          </div>
+                <option value="">Any practitioner</option>
+                {info.practitioners.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+          {loading && <p className="mt-4 text-sm text-neutral-500">Loading…</p>}
+
+          {!loading && days.length === 0 && (
+            <p className="mt-4 text-sm text-neutral-500">No times available in the next two weeks.</p>
+          )}
+
+          {!loading && days.length > 0 && !selectedDay && (
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {days.map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setSelectedDay(d)}
+                  className="rounded border border-neutral-200 p-3 text-left text-sm hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!loading && selectedDay && (
+            <div className="mt-4">
+              <div className="mb-2 flex items-center justify-between text-sm">
+                <span className="font-medium">{selectedDay}</span>
+                <button onClick={() => setSelectedDay(null)} className="text-blue-600 hover:underline">← Change day</button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {slotsForDay.map((s) => (
+                  <button
+                    key={s.startsAt}
+                    onClick={() => {
+                      setSelectedSlot(s);
+                      setStep(3);
+                    }}
+                    className="rounded border border-neutral-200 p-2 text-sm hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
+                  >
+                    <div>{timeLabel(s.startsAt, info.clinic.timezone)}</div>
+                    {!practitionerFilter && s.practitionerNames.length > 1 && (
+                      <div className="text-[10px] text-neutral-500">{s.practitionerNames.length} available</div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <button onClick={() => setStep(1)} className="mt-6 text-sm text-blue-600 hover:underline">← Change service</button>
         </section>
       )}
 
-      {step === 3 && slot && service && (
+      {step === 3 && selectedSlot && service && (
         <section className="mt-6">
           <h2 className="text-lg font-semibold">Your details</h2>
           <p className="mt-1 text-sm text-neutral-500">
-            {service.name} · {new Date(slot.startsAt).toLocaleString('en-IE', { timeZone: info.clinic.timezone })} · {slot.practitionerName}
+            {service.name} · {new Date(selectedSlot.startsAt).toLocaleString('en-IE', { timeZone: info.clinic.timezone })}
+            {selectedSlot.practitionerNames.length === 1 && ` · ${selectedSlot.practitionerNames[0]}`}
           </p>
           <form onSubmit={confirm} className="mt-4 space-y-3">
             <label className="block text-sm">
@@ -168,6 +306,7 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
           </form>
         </section>
       )}
+
       {step === 'deposit' && bookingId && paymentToken && (
         <section className="mt-6">
           <h2 className="text-lg font-semibold">Pay deposit</h2>
@@ -179,6 +318,7 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
           />
         </section>
       )}
+
       {step === 4 && bookingId && (
         <section className="mt-6 rounded-lg border border-green-200 bg-green-50 p-6 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-200">
           <h2 className="text-lg font-semibold">You're booked.</h2>
@@ -192,14 +332,14 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
 function Steps({ current }: { current: number }) {
   const labels = ['Service', 'Time', 'Details', 'Done'];
   return (
-    <ol className="flex items-center gap-2 text-xs">
+    <ol className="flex items-center gap-1.5 text-[11px] sm:gap-2 sm:text-xs">
       {labels.map((l, i) => {
         const step = i + 1;
         return (
-          <li key={l} className="flex items-center gap-2">
+          <li key={l} className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <span
               className={
-                'flex h-6 w-6 items-center justify-center rounded-full border text-xs ' +
+                'flex h-5 w-5 flex-none items-center justify-center rounded-full border text-[10px] sm:h-6 sm:w-6 sm:text-xs ' +
                 (step <= current
                   ? 'border-blue-600 bg-blue-600 text-white'
                   : 'border-neutral-300 text-neutral-500 dark:border-neutral-700')
@@ -207,8 +347,8 @@ function Steps({ current }: { current: number }) {
             >
               {step}
             </span>
-            <span className={step <= current ? 'font-medium' : 'text-neutral-500'}>{l}</span>
-            {step < labels.length && <span className="mx-1 text-neutral-300 dark:text-neutral-700">—</span>}
+            <span className={`truncate ${step <= current ? 'font-medium' : 'text-neutral-500'}`}>{l}</span>
+            {step < labels.length && <span className="mx-0.5 text-neutral-300 sm:mx-1 dark:text-neutral-700">—</span>}
           </li>
         );
       })}
