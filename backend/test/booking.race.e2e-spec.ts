@@ -40,7 +40,13 @@ describe('Booking race condition', () => {
     const patients = ds.getRepository(Patient);
 
     const clinic = await clinics.save(
-      clinics.create({ name: 'Race Test Clinic', timezone: 'Europe/Dublin', depositCents: 0 }),
+      clinics.create({
+        name: 'Race Test Clinic',
+        slug: `race-test-${Date.now()}`,
+        passwordHash: 'unused-in-this-test',
+        timezone: 'Europe/Dublin',
+        depositCents: 0,
+      }),
     );
     clinicId = clinic.id;
 
