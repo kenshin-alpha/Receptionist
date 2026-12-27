@@ -27,7 +27,6 @@ export default function ChatClient({
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          clinicId: boot.clinic.id,
           patientId,
           message: userText,
           conversationId,

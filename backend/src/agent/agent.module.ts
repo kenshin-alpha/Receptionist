@@ -6,6 +6,7 @@ import { Practitioner } from '../entities/practitioner.entity';
 import { Patient } from '../entities/patient.entity';
 import { Service } from '../entities/service.entity';
 import { Appointment } from '../entities/appointment.entity';
+import { Conversation } from '../entities/conversation.entity';
 import { AgentService } from './agent.service';
 import { AgentController } from './agent.controller';
 import { ConversationsModule } from '../conversations/conversations.module';
@@ -14,7 +15,7 @@ import { ConversationsModule } from '../conversations/conversations.module';
     imports: [
         BookingModule,
         ConversationsModule,
-        TypeOrmModule.forFeature([Clinic, Practitioner, Patient, Service, Appointment]),
+        TypeOrmModule.forFeature([Clinic, Practitioner, Patient, Service, Appointment, Conversation]),
     ],
     providers: [AgentService],
     controllers: [AgentController],
