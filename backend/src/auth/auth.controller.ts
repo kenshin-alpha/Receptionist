@@ -20,6 +20,7 @@ import { Clinic } from '../entities/clinic.entity';
 import { makeSessionCookie, SESSION_COOKIE } from './session';
 import { ClinicGuard, ClinicId } from './clinic.guard';
 import { hashPassword, verifyPassword } from './password';
+import { RateLimit, RateLimitGuard } from '../common/rate-limit';
 
 class LoginDto {
     @IsString() slug: string;
@@ -49,6 +50,8 @@ export class AuthController {
         @InjectRepository(Clinic) private readonly clinics: Repository<Clinic>,
     ) {}
 
+    @UseGuards(RateLimitGuard)
+    @RateLimit({ name: 'login', limit: 10, windowSec: 60 })
     @Post('login')
     async login(@Body() body: LoginDto, @Res({ passthrough: true }) res: Response) {
         const clinic = await this.clinics
@@ -77,6 +80,8 @@ export class AuthController {
         return { id: clinic.id, slug: clinic.slug, name: clinic.name };
     }
 
+    @UseGuards(RateLimitGuard)
+    @RateLimit({ name: 'signup', limit: 5, windowSec: 3600 })
     @Post('signup')
     async signup(@Body() body: SignupDto, @Res({ passthrough: true }) res: Response) {
         const existing = await this.clinics.findOne({ where: { slug: body.slug } });

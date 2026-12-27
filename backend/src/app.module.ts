@@ -24,11 +24,13 @@ import { ClinicsModule } from './clinics/clinics.module';
 import { PatientModule } from './patient/patient.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { PaymentsModule } from './payments/payments.module';
+import { CommonModule } from './common/common.module';
 
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    CommonModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
