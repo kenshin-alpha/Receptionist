@@ -44,6 +44,10 @@ export default function DemoClient() {
         setError("You're sending messages too fast. Wait a moment and try again.");
         return;
       }
+      if (res.status === 503) {
+        setError("The demo is temporarily unavailable. Please try again later.");
+        return;
+      }
       if (!res.ok) {
         setError("We couldn't reach the demo just now. Please try again.");
         return;
@@ -130,7 +134,7 @@ export default function DemoClient() {
           {remaining === null
             ? 'Demo clinic — fake data only'
             : limitReached
-              ? "Demo limit reached — refresh to start over."
+              ? 'Demo limit reached — try again tomorrow.'
               : `${remaining} message${remaining === 1 ? '' : 's'} left in this demo`}
         </span>
       </div>
