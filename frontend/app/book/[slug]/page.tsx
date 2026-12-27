@@ -1,5 +1,18 @@
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import BookClient from './BookClient';
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const res = await fetch(`${API_URL}/public/clinics/${slug}`, { next: { revalidate: 3600 } });
+    if (!res.ok) return { title: 'Clinic not found' };
+    const data = await res.json();
+    return { title: `Book an appointment · ${data.clinic.name}` };
+  } catch {
+    return { title: 'Book an appointment' };
+  }
+}
 
 const API_URL =
   process.env.INTERNAL_API_URL ??
