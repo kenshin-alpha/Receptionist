@@ -11,9 +11,9 @@ export default function WelcomePage() {
             AI Receptionist
           </h1>
           <p className="mx-auto mt-4 max-w-xl text-base text-neutral-600 dark:text-neutral-400">
-            An AI that takes appointment bookings for clinics by chat, on the
-            web or WhatsApp. It talks to patients, checks availability, and
-            writes to a real calendar.
+            An AI that takes appointment bookings for clinics by chat on
+            the web (WhatsApp coming soon). It talks to patients, checks
+            availability, and writes to a real calendar.
           </p>
 
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
@@ -45,8 +45,8 @@ export default function WelcomePage() {
               any deposit it wants to take.
             </Step>
             <Step n={2} title="Patients chat with the AI">
-              Over WhatsApp or a public booking link. The agent uses tools to
-              check real availability and write to the schedule.
+              On a public booking link today, WhatsApp coming soon. The agent
+              uses tools to check real availability and write to the schedule.
             </Step>
             <Step n={3} title="Clinic sees everything">
               A dashboard shows upcoming appointments, every conversation and

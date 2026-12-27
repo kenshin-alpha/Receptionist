@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
 import { Clinic } from '../entities/clinic.entity';
 import { ClinicHours } from '../entities/clinic-hours.entity';
@@ -58,13 +59,16 @@ export class SeederService {
     }
 
     // Demo clinic has no dashboard login — the chat endpoint doesn't need one.
-    // Password hash is set to an empty-string scrypt so the row satisfies NOT NULL
-    // but no one can log in as this clinic.
+    // Hash a long random value we immediately discard, so even the person
+    // running this script cannot log in as the demo tenant. verifyPassword
+    // additionally rejects empty passwords, so an empty-string hash would
+    // not have worked anyway — but we never store one either.
+    const demoRandom = randomBytes(32).toString('hex');
     const demo = await clinics.save(
       clinics.create({
         name: 'Riverside Demo Clinic',
         slug: 'demo-clinic',
-        passwordHash: await hashPassword(''),
+        passwordHash: await hashPassword(demoRandom),
         timezone: 'Europe/Dublin',
         depositCents: 0,
       }),
