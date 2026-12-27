@@ -30,6 +30,11 @@ export async function verifyPassword(
     password: string,
     stored: string,
 ): Promise<{ valid: boolean; needsRehash: boolean }> {
+    // An empty password is never valid, regardless of what is stored.
+    // Belt-and-braces against a DB row that was created with an empty-string
+    // hash (e.g. an un-loginable "demo" tenant) matching a blank login form.
+    if (!password) return { valid: false, needsRehash: false };
+
     if (stored.startsWith('scrypt$')) {
         const [, saltHex, hashHex] = stored.split('$');
         if (!saltHex || !hashHex) return { valid: false, needsRehash: false };
