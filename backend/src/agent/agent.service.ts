@@ -60,11 +60,13 @@ export class AgentService {
     ): Promise<AgentReply> {
         await this.conversations.appendMessage(conversation, 'patient', userMessage);
 
+        // getHistoryForLLM already includes the user message we just saved,
+        // so we do not re-append it here (doing so showed the model the
+        // same message twice in a row).
         const history = await this.conversations.getHistoryForLLM(conversation, 20);
         const messages: ChatMessage[] = [
             { role: 'system', content: buildSystemPrompt(ctx) },
             ...history,
-            { role: 'user', content: userMessage },
         ];
 
         const auditLog: AgentReply['toolCalls'] = [];
