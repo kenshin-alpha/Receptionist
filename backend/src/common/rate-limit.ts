@@ -42,6 +42,14 @@ function getRedis(): Redis | null {
     return cached;
 }
 
+/**
+ * True when rate limiting is actually wired up. Use at request boundaries
+ * that MUST be limited in production (e.g. the anonymous public demo chat).
+ */
+export function isRateLimitEnabled(): boolean {
+    return getRedis() !== null;
+}
+
 const limiters = new Map<string, Ratelimit>();
 function getLimiter(opts: RateLimitOptions): Ratelimit | null {
     const redis = getRedis();
