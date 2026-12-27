@@ -17,6 +17,7 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [bookingId, setBookingId] = useState<string | null>(null);
+  const [paymentToken, setPaymentToken] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const service = useMemo(
@@ -71,6 +72,7 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
       }
       const data = await res.json();
       setBookingId(data.appointmentId);
+      setPaymentToken(data.paymentToken ?? null);
       if(data.depositCents > 0) {
         setDepositAmount(data.depositCents);
         setStep('deposit');
@@ -166,20 +168,17 @@ export default function BookClient({ slug, info }: { slug: string; info: Info })
           </form>
         </section>
       )}
-      {step === 'deposit' && bookingId && (
+      {step === 'deposit' && bookingId && paymentToken && (
         <section className="mt-6">
           <h2 className="text-lg font-semibold">Pay deposit</h2>
-            <p className="text-sm text-neutral-500">
-              We hold the slot while you pay. If payment isn't completed in 15 minutes
-              the booking will be released.
-            </p>
           <DepositStep
             appointmentId={bookingId}
+            paymentToken={paymentToken}
             amountCents={depositAmount}
             onPaid={() => setStep(4)}
           />
-       </section>
-)}
+        </section>
+      )}
       {step === 4 && bookingId && (
         <section className="mt-6 rounded-lg border border-green-200 bg-green-50 p-6 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-200">
           <h2 className="text-lg font-semibold">You're booked.</h2>

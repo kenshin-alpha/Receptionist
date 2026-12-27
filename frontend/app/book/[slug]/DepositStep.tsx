@@ -9,10 +9,12 @@ const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!
 
 export default function DepositStep({
     appointmentId,
+    paymentToken,
     amountCents,
     onPaid,
 }: {
     appointmentId: string;
+    paymentToken: string;
     amountCents: number;
     onPaid: () => void;
 }) {
@@ -22,17 +24,22 @@ export default function DepositStep({
         fetch(`${PUBLIC_API_URL}/payments/create-intent`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ appointmentId }),
+            body: JSON.stringify({ appointmentId, paymentToken }),
         })
             .then((r) => r.json())
             .then((d) => setClientSecret(d.clientSecret));
-    }, [appointmentId]);
+    }, [appointmentId, paymentToken]);
 
     if (!clientSecret) return <p className="mt-6 text-sm text-neutral-500">Setting up payment…</p>;
 
     return (
         <Elements stripe={stripePromise} options={{ clientSecret }}>
-            <InnerForm amountCents={amountCents} appointmentId={appointmentId} onPaid={onPaid} />
+            <InnerForm
+                amountCents={amountCents}
+                appointmentId={appointmentId}
+                paymentToken={paymentToken}
+                onPaid={onPaid}
+            />
         </Elements>
     );
 }
@@ -40,10 +47,12 @@ export default function DepositStep({
 function InnerForm({
     amountCents,
     appointmentId,
+    paymentToken,
     onPaid,
 }: {
     amountCents: number;
     appointmentId: string;
+    paymentToken: string;
     onPaid: () => void;
 }) {
     const stripe = useStripe();
@@ -71,7 +80,9 @@ function InnerForm({
         // Browser says success — now poll the backend, which only flips
         // depositStatus after the webhook fires. This is the authoritative check.
         for (let i = 0; i < 10; i++) {
-            const res = await fetch(`${PUBLIC_API_URL}/payments/status/${appointmentId}`);
+            const res = await fetch(`${PUBLIC_API_URL}/payments/status/${appointmentId}`, {
+                headers: { 'x-payment-token': paymentToken },
+            });
             const data = await res.json();
             if (data.depositStatus === 'paid') {
                 onPaid();
