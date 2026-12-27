@@ -23,8 +23,8 @@ import { hashPassword, verifyPassword } from './password';
 import { RateLimit, RateLimitGuard } from '../common/rate-limit';
 
 class LoginDto {
-    @IsString() slug: string;
-    @IsString() password: string;
+    @IsString() @MinLength(1) @MaxLength(40) slug: string;
+    @IsString() @MinLength(1) @MaxLength(200) password: string;
 }
 
 class SignupDto {
