@@ -19,6 +19,8 @@ import { Service } from '../entities/service.entity';
 import { Practitioner } from '../entities/practitioner.entity';
 import { BookingService } from '../booking/booking.service';
 import { makePaymentToken } from '../payments/payment-token';
+import { RateLimit, RateLimitGuard } from '../common/rate-limit';
+import { UseGuards } from '@nestjs/common';
 
 class PublicBookDto {
     @IsUUID() serviceId: string;
@@ -74,6 +76,8 @@ export class PatientController {
         });
     }
 
+    @UseGuards(RateLimitGuard)
+    @RateLimit({ name: 'public-book', limit: 10, windowSec: 600 })
     @Post('book')
     async book(@Param('slug') slug: string, @Body() body: PublicBookDto) {
         const clinic = await this.clinics.findOne({ where: { slug } });

@@ -12,6 +12,7 @@ import { Appointment } from '../entities/appointment.entity';
 import { Conversation } from '../entities/conversation.entity';
 import { ConversationsService } from '../conversations/conversations.service';
 import { ClinicGuard, ClinicId } from '../auth/clinic.guard';
+import { RateLimit, RateLimitGuard } from '../common/rate-limit';
 
 class ChatRequestDto {
     @IsUUID() patientId: string;
@@ -36,6 +37,8 @@ export class AgentController {
         @InjectRepository(Conversation) private conversations: Repository<Conversation>,
     ) {}
 
+    @UseGuards(RateLimitGuard)
+    @RateLimit({ name: 'agent-chat', limit: 30, windowSec: 60 })
     @Post('chat')
     async chat(@ClinicId() clinicId: string, @Body() body: ChatRequestDto) {
         const clinic = await this.clinics.findOneBy({ id: clinicId });
