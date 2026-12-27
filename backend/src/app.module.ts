@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource, DataSourceOptions } from 'typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { Clinic } from './entities/clinic.entity';
@@ -9,7 +10,6 @@ import { Practitioner } from './entities/practitioner.entity';
 import { Service } from './entities/service.entity';
 import { Patient } from './entities/patient.entity';
 import { Appointment } from './entities/appointment.entity';
-import { DbBootstrapService } from './db/db-bootstrap.service';
 import { SeederService } from './seed/seeder.service';
 import { BookingModule } from './booking/booking.module';
 import { AgentModule } from './agent/agent.module';
@@ -47,6 +47,18 @@ import { DemoModule } from './demo/demo.module';
           ? { rejectUnauthorized: false }
           : false,
       }),
+      // The Appointment entity declares an EXCLUDE … USING gist constraint,
+      // and gist on uuid needs the btree_gist extension. We must create the
+      // extension BEFORE TypeORM's schema sync tries to add the constraint,
+      // otherwise synchronize fails (or, worse, drops it on the next boot).
+      dataSourceFactory: async (options?: DataSourceOptions) => {
+        if (!options) throw new Error('TypeORM options missing');
+        const probe = new DataSource({ ...options, synchronize: false });
+        await probe.initialize();
+        await probe.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
+        await probe.destroy();
+        return await new DataSource(options).initialize();
+      },
     }),
     BookingModule,
     AgentModule,
@@ -61,6 +73,6 @@ import { DemoModule } from './demo/demo.module';
     DemoModule,
   ],
   controllers: [AppController],
-  providers: [AppService, DbBootstrapService, SeederService],
+  providers: [AppService, SeederService],
 })
 export class AppModule {}
