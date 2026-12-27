@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import BookClient from './BookClient';
 
 const API_URL =
@@ -5,13 +6,21 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL ??
   'http://localhost:3001';
 
+// Clinic name / services / practitioners change rarely. Revalidate hourly
+// so cold starts after an idle Neon branch don't block every page load.
+export const revalidate = 3600;
+
 export default async function BookPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const res = await fetch(`${API_URL}/public/clinics/${slug}`, { cache: 'no-store' });
+  const res = await fetch(`${API_URL}/public/clinics/${slug}`, { next: { revalidate: 3600 } });
   if (!res.ok) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-6">
-        <p className="text-neutral-600">Clinic not found.</p>
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+        <h1 className="text-2xl font-semibold">We couldn't find that clinic</h1>
+        <p className="text-sm text-neutral-600">
+          The link may be wrong, or the clinic hasn't shared this page yet.
+        </p>
+        <Link href="/" className="text-sm text-blue-600 hover:underline">← Back to home</Link>
       </div>
     );
   }

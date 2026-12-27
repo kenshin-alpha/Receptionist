@@ -3,6 +3,7 @@ import {
     Body,
     Controller,
     Get,
+    Header,
     NotFoundException,
     Param,
     Post,
@@ -43,6 +44,7 @@ export class PatientController {
     ) {}
 
     @Get()
+    @Header('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400')
     async info(@Param('slug') slug: string) {
         const clinic = await this.clinics.findOne({ where: { slug } });
         if (!clinic) throw new NotFoundException();
