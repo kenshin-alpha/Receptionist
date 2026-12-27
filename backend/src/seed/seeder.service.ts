@@ -37,6 +37,29 @@ export class SeederService {
     const patients = await this.insertPatients(clinic);
     await this.insertAppointments(clinic, practitioners[0], services, patients);
 
+    // Seed a separate demo clinic used by the public "Try it" chat.
+    // No deposit, fake-only data, logged-out login is possible via SEED_PASSWORD
+    // only; the demo chat endpoint does not need a login at all.
+    const demo = await this.dataSource.getRepository(Clinic).save(
+      this.dataSource.getRepository(Clinic).create({
+        name: 'Riverside Demo Clinic',
+        slug: 'demo-clinic',
+        passwordHash: await hashPassword(seedPassword),
+        timezone: 'Europe/Dublin',
+        depositCents: 0,
+      }),
+    );
+    await this.insertHours(demo);
+    const demoPracts = await this.dataSource.getRepository(Practitioner).save([
+      this.dataSource.getRepository(Practitioner).create({ clinic: demo, name: 'Dr Avery' }),
+      this.dataSource.getRepository(Practitioner).create({ clinic: demo, name: 'Dr Patel' }),
+    ]);
+    await this.dataSource.getRepository(Service).save([
+      this.dataSource.getRepository(Service).create({ clinic: demo, name: 'Consultation', durationMinutes: 30, priceCents: 0 }),
+      this.dataSource.getRepository(Service).create({ clinic: demo, name: 'Follow-up',    durationMinutes: 20, priceCents: 0 }),
+    ]);
+    this.logger.log(`Demo clinic seeded with ${demoPracts.length} practitioners`);
+
     this.logger.log('Seed complete.');
   }
 

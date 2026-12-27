@@ -25,6 +25,7 @@ import { PatientModule } from './patient/patient.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { PaymentsModule } from './payments/payments.module';
 import { CommonModule } from './common/common.module';
+import { DemoModule } from './demo/demo.module';
 
 
 @Module({
@@ -57,6 +58,7 @@ import { CommonModule } from './common/common.module';
     PatientModule,
     WhatsappModule,
     PaymentsModule,
+    DemoModule,
   ],
   controllers: [AppController],
   providers: [AppService, DbBootstrapService, SeederService],
