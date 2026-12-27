@@ -8,6 +8,7 @@ import { Practitioner } from '../entities/practitioner.entity';
 import { Service } from '../entities/service.entity';
 import { Appointment } from '../entities/appointment.entity';
 import { WhatsappController } from './whatsapp.controller';
+import { TwilioSignatureGuard } from './twilio-signature.guard';
 
 @Module({
     imports: [
@@ -16,5 +17,6 @@ import { WhatsappController } from './whatsapp.controller';
         TypeOrmModule.forFeature([Clinic, Patient, Practitioner, Service, Appointment]),
     ],
     controllers: [WhatsappController],
+    providers: [TwilioSignatureGuard],
 })
 export class WhatsappModule {}
