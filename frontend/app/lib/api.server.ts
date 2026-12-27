@@ -69,7 +69,7 @@ export const api = {
     return get<Hours[]>('/admin/hours');
   },
 
-  listConversations(_clinicId: string) {
+  listConversations() {
     return get<any[]>('/conversations');
   },
 

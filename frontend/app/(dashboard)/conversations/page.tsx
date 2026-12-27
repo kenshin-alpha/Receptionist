@@ -5,7 +5,7 @@ import { api } from '../../lib/api.server';
 export default async function ConversationsPage() {
   const { clinic } = await api.me();
   if (!clinic) return null;
-  const conversations = await api.listConversations(clinic.id).catch(() => []);
+  const conversations = await api.listConversations().catch(() => []);
 
   return (
     <div className="p-8">
