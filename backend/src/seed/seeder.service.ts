@@ -37,30 +37,57 @@ export class SeederService {
     const patients = await this.insertPatients(clinic);
     await this.insertAppointments(clinic, practitioners[0], services, patients);
 
-    // Seed a separate demo clinic used by the public "Try it" chat.
-    // No deposit, fake-only data, logged-out login is possible via SEED_PASSWORD
-    // only; the demo chat endpoint does not need a login at all.
-    const demo = await this.dataSource.getRepository(Clinic).save(
-      this.dataSource.getRepository(Clinic).create({
+    this.logger.log('Seed complete.');
+  }
+
+  /**
+   * Idempotent: creates the "demo-clinic" tenant (plus hours, practitioners,
+   * services) ONLY if the clinic row doesn't already exist. Never wipes,
+   * never truncates. Safe to run against production.
+   */
+  async upsertDemoClinic() {
+    const clinics = this.dataSource.getRepository(Clinic);
+    const hours = this.dataSource.getRepository(ClinicHours);
+    const practs = this.dataSource.getRepository(Practitioner);
+    const services = this.dataSource.getRepository(Service);
+
+    const existing = await clinics.findOne({ where: { slug: 'demo-clinic' } });
+    if (existing) {
+      this.logger.log('Demo clinic already present; leaving it untouched.');
+      return;
+    }
+
+    // Demo clinic has no dashboard login — the chat endpoint doesn't need one.
+    // Password hash is set to an empty-string scrypt so the row satisfies NOT NULL
+    // but no one can log in as this clinic.
+    const demo = await clinics.save(
+      clinics.create({
         name: 'Riverside Demo Clinic',
         slug: 'demo-clinic',
-        passwordHash: await hashPassword(seedPassword),
+        passwordHash: await hashPassword(''),
         timezone: 'Europe/Dublin',
         depositCents: 0,
       }),
     );
-    await this.insertHours(demo);
-    const demoPracts = await this.dataSource.getRepository(Practitioner).save([
-      this.dataSource.getRepository(Practitioner).create({ clinic: demo, name: 'Dr Avery' }),
-      this.dataSource.getRepository(Practitioner).create({ clinic: demo, name: 'Dr Patel' }),
-    ]);
-    await this.dataSource.getRepository(Service).save([
-      this.dataSource.getRepository(Service).create({ clinic: demo, name: 'Consultation', durationMinutes: 30, priceCents: 0 }),
-      this.dataSource.getRepository(Service).create({ clinic: demo, name: 'Follow-up',    durationMinutes: 20, priceCents: 0 }),
-    ]);
-    this.logger.log(`Demo clinic seeded with ${demoPracts.length} practitioners`);
 
-    this.logger.log('Seed complete.');
+    await hours.save(
+      [0, 1, 2, 3, 4].flatMap((d) => [
+        hours.create({ clinic: demo, dayOfWeek: d, opensAt: '09:00', closesAt: '13:00' }),
+        hours.create({ clinic: demo, dayOfWeek: d, opensAt: '14:00', closesAt: '17:30' }),
+      ]),
+    );
+
+    await practs.save([
+      practs.create({ clinic: demo, name: 'Dr Avery' }),
+      practs.create({ clinic: demo, name: 'Dr Patel' }),
+    ]);
+
+    await services.save([
+      services.create({ clinic: demo, name: 'Consultation', durationMinutes: 30, priceCents: 0 }),
+      services.create({ clinic: demo, name: 'Follow-up', durationMinutes: 20, priceCents: 0 }),
+    ]);
+
+    this.logger.log('Demo clinic created.');
   }
 
   // Delete everything in dependency order.

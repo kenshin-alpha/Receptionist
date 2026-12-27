@@ -23,7 +23,8 @@ import { Service } from '../entities/service.entity';
 import { Appointment } from '../entities/appointment.entity';
 import { parseCookies } from '../auth/session';
 import { makeDemoCookie, readDemoCookie, DEMO_COOKIE } from './demo-session';
-import { RateLimit, RateLimitGuard } from '../common/rate-limit';
+import { RateLimit, RateLimitGuard, isRateLimitEnabled } from '../common/rate-limit';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 const DEMO_SLUG = 'demo-clinic';
 const MESSAGE_LIMIT = 20;
@@ -53,6 +54,16 @@ export class DemoController {
         @Res({ passthrough: true }) res: Response,
         @Body() body: DemoChatDto,
     ) {
+        // Public, unauthenticated endpoint that spends real LLM tokens. If
+        // rate limiting isn't configured in production we refuse rather than
+        // fail open — an open demo endpoint without limits is a cost incident
+        // waiting to happen.
+        if (process.env.NODE_ENV === 'production' && !isRateLimitEnabled()) {
+            throw new ServiceUnavailableException(
+                'Demo is temporarily unavailable. Please try again later.',
+            );
+        }
+
         const clinic = await this.clinics.findOne({ where: { slug: DEMO_SLUG } });
         if (!clinic) {
             throw new NotFoundException('Demo is not available right now.');
@@ -91,7 +102,7 @@ export class DemoController {
         if (count >= MESSAGE_LIMIT) {
             return {
                 reply:
-                    "You've reached the demo's message limit. Refresh the page to start over, or sign up to try it on your own clinic.",
+                    "You've reached the demo's message limit. The limit resets after 24 hours — or sign up to try it on your own clinic.",
                 toolCalls: [],
                 remaining: 0,
                 limitReached: true,

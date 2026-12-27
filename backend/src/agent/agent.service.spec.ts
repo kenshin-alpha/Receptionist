@@ -84,3 +84,56 @@ describe('AgentService.runTool tenant+patient isolation', () => {
         expect(result.result.error).toMatch(/UUID/);
     });
 });
+
+describe('AgentService.handleMessage does not duplicate the user message', () => {
+    it('sends history exactly once to the LLM', async () => {
+        const config = { get: () => 'dummy', getOrThrow: () => 'x' } as any;
+        const booking = {} as any;
+        const apptRepo = { findOne: jest.fn() } as any;
+
+        // Fake convos: appendMessage no-ops, getHistoryForLLM returns the
+        // message we just appended (what the real service does via the DB).
+        let appended = '';
+        const convos = {
+            appendMessage: jest.fn(async (_c: any, _r: any, content: string) => {
+                appended = content;
+            }),
+            appendAction: jest.fn(),
+            getHistoryForLLM: jest.fn(async () => [{ role: 'user', content: appended }]),
+        } as any;
+
+        const svc = new AgentService(config, booking, convos, apptRepo);
+
+        // Stub out Groq by capturing the messages passed to chat.completions.create.
+        const seen: any[][] = [];
+        (svc as any).getClient = () => ({
+            chat: {
+                completions: {
+                    create: async (args: any) => {
+                        seen.push(args.messages);
+                        return { choices: [{ message: { content: 'ok' } }] };
+                    },
+                },
+            },
+        });
+
+        await svc.handleMessage(
+            {
+                clinicId: 'c',
+                patientId: 'p',
+                clinicName: 'C',
+                clinicTimezone: 'Europe/Dublin',
+                practitioners: [],
+                services: [],
+                upcomingAppointments: [],
+            } as any,
+            {} as any,
+            'Hello, I would like an appointment.',
+        );
+
+        const sent = seen[0];
+        const userMsgs = sent.filter((m: any) => m.role === 'user');
+        expect(userMsgs).toHaveLength(1);
+        expect(userMsgs[0].content).toBe('Hello, I would like an appointment.');
+    });
+});
