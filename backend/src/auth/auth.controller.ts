@@ -13,13 +13,13 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { createHash } from 'crypto';
 import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
 
 import { Clinic } from '../entities/clinic.entity';
 import { makeSessionCookie, SESSION_COOKIE } from './session';
 import { ClinicGuard, ClinicId } from './clinic.guard';
+import { hashPassword, verifyPassword } from './password';
 
 class LoginDto {
     @IsString() slug: string;
@@ -58,8 +58,12 @@ export class AuthController {
             .getOne();
 
         if (!clinic || !clinic.passwordHash) throw new UnauthorizedException();
-        const hash = createHash('sha256').update(body.password).digest('hex');
-        if (hash !== clinic.passwordHash) throw new UnauthorizedException();
+        const { valid, needsRehash } = await verifyPassword(body.password, clinic.passwordHash);
+        if (!valid) throw new UnauthorizedException();
+        if (needsRehash) {
+            const upgraded = await hashPassword(body.password);
+            await this.clinics.update({ id: clinic.id }, { passwordHash: upgraded });
+        }
 
         const cookie = makeSessionCookie(clinic.id, this.config.getOrThrow('SESSION_SECRET'));
         const isProd = process.env.NODE_ENV === 'production';
@@ -78,7 +82,7 @@ export class AuthController {
         const existing = await this.clinics.findOne({ where: { slug: body.slug } });
         if (existing) throw new ConflictException('Slug already taken');
 
-        const passwordHash = createHash('sha256').update(body.password).digest('hex');
+        const passwordHash = await hashPassword(body.password);
         const clinic = this.clinics.create({
             name: body.name,
             slug: body.slug,
