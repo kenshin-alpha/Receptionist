@@ -20,6 +20,7 @@
     "test:debug": "node --inspect-brk --experimental-vm-modules -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "seed": "ts-node -r tsconfig-paths/register src/seed/seed.ts",
+    "seed:demo": "ts-node -r tsconfig-paths/register src/seed/upsert-demo.ts",
     "mcp:serve": "ts-node -r tsconfig-paths/register src/mcp/mcp-server.ts"
   },
   "dependencies": {
