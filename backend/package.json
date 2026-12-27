@@ -21,6 +21,7 @@
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "seed": "ts-node -r tsconfig-paths/register src/seed/seed.ts",
     "seed:demo": "ts-node -r tsconfig-paths/register src/seed/upsert-demo.ts",
+    "seed:set-password": "ts-node -r tsconfig-paths/register src/seed/set-password.ts",
     "mcp:serve": "ts-node -r tsconfig-paths/register src/mcp/mcp-server.ts"
   },
   "dependencies": {
