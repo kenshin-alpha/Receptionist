@@ -71,7 +71,9 @@ jobs:
 
       - name: E2E — parallel booking race (real Postgres)
         working-directory: backend
-        run: node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --ci
+        # --runInBand: force serial execution so two e2e suites don't race
+        # TypeORM schema synchronize against the same database.
+        run: node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --ci --runInBand
 
       - name: Start compiled backend
         working-directory: backend
