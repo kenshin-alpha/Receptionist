@@ -84,6 +84,7 @@ describe('BookingService.getAvailableSlots', () => {
         const busy = [
             {
                 id: 'a1',
+                clinic: { id: CLINIC_ID },
                 startsAt: new Date('2027-01-04T09:30:00Z'),
                 endsAt: new Date('2027-01-04T10:00:00Z'),
                 status: 'booked',
