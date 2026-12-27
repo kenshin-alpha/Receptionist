@@ -8,6 +8,7 @@ import {
     Post,
     Query,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { IsDateString, IsString, IsUUID, Matches, IsOptional } from 'class-validator';
@@ -17,6 +18,7 @@ import { Patient } from '../entities/patient.entity';
 import { Service } from '../entities/service.entity';
 import { Practitioner } from '../entities/practitioner.entity';
 import { BookingService } from '../booking/booking.service';
+import { makePaymentToken } from '../payments/payment-token';
 
 class PublicBookDto {
     @IsUUID() serviceId: string;
@@ -35,6 +37,7 @@ export class PatientController {
         @InjectRepository(Service) private readonly services: Repository<Service>,
         @InjectRepository(Practitioner) private readonly practs: Repository<Practitioner>,
         private readonly booking: BookingService,
+        private readonly config: ConfigService,
     ) {}
 
     @Get()
@@ -103,12 +106,18 @@ export class PatientController {
             startsAtUtc: new Date(body.startsAtUtc),
         });
 
+        const paymentToken =
+            clinic.depositCents > 0
+                ? makePaymentToken(appt.id, this.config.getOrThrow('SESSION_SECRET'))
+                : undefined;
+
         return {
             appointmentId: appt.id,
             startsAt: appt.startsAt,
             endsAt: appt.endsAt,
             patient: { id: patient.id, name: patient.name },
             depositCents: clinic.depositCents,
+            paymentToken,
         };
     }
 
