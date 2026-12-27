@@ -1,4 +1,4 @@
-import { Body, Controller, Header, Post } from '@nestjs/common';
+import { Body, Controller, Header, Post, UseGuards } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual } from 'typeorm';
 
@@ -9,6 +9,7 @@ import { Patient } from '../entities/patient.entity';
 import { Practitioner } from '../entities/practitioner.entity';
 import { Service } from '../entities/service.entity';
 import { Appointment } from '../entities/appointment.entity';
+import { TwilioSignatureGuard } from './twilio-signature.guard';
 
 function twiml(body: string): string {
     const escaped = body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -27,6 +28,7 @@ export class WhatsappController {
         @InjectRepository(Appointment) private readonly appointments: Repository<Appointment>,
     ) {}
 
+    @UseGuards(TwilioSignatureGuard)
     @Post('webhook')
     @Header('Content-Type', 'text/xml')
     async webhook(@Body() body: any): Promise<string> {
