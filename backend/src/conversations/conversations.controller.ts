@@ -1,17 +1,33 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import {
+    Controller,
+    Get,
+    NotFoundException,
+    Param,
+    ParseUUIDPipe,
+    UseGuards,
+} from '@nestjs/common';
 import { ConversationsService } from './conversations.service';
+import { ClinicGuard, ClinicId } from '../auth/clinic.guard';
 
+@UseGuards(ClinicGuard)
 @Controller('conversations')
 export class ConversationsController {
-    constructor (private readonly convos: ConversationsService) {}
+    constructor(private readonly convos: ConversationsService) {}
 
     @Get()
-    async list(@Query('clinicId', new ParseUUIDPipe()) clinicId: string) {
+    async list(@ClinicId() clinicId: string) {
         return this.convos.listForClinic(clinicId);
     }
 
     @Get(':id')
-    async get(@Param('id', new ParseUUIDPipe()) id: string) {
-        return this.convos.getFull(id);
+    async get(
+        @ClinicId() clinicId: string,
+        @Param('id', new ParseUUIDPipe()) id: string,
+    ) {
+        const full = await this.convos.getFull(id);
+        if (full.conversation.clinic?.id !== clinicId) {
+            throw new NotFoundException('Conversation not found');
+        }
+        return full;
     }
 }
