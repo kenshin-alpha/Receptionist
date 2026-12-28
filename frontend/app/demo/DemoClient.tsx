@@ -4,18 +4,15 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { PUBLIC_API_URL } from '../lib/api';
 import { FormattedText } from '../../components/FormattedText';
+// Pure JS so the label logic can be unit-tested with `node --test`.
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore — JS module without types
+import { toolLabel } from './toolLabel.mjs';
 
-type ToolCall = { name: string; args: any; succeeded: boolean };
+type ToolCall = { name: string; args: any; result?: any; succeeded: boolean };
 type Message =
   | { role: 'user' | 'agent'; text: string }
   | { role: 'tool'; call: ToolCall };
-
-const TOOL_LABEL: Record<string, string> = {
-  check_availability: 'Checked availability',
-  book_appointment: 'Booked the appointment',
-  reschedule_appointment: 'Rescheduled the appointment',
-  cancel_appointment: 'Cancelled the appointment',
-};
 
 export default function DemoClient() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -55,7 +52,7 @@ export default function DemoClient() {
       }
       const data = await res.json();
       const toolMsgs: Message[] = (data.toolCalls ?? [])
-        .filter((c: ToolCall) => TOOL_LABEL[c.name])
+        .filter((c: ToolCall) => toolLabel(c) != null)
         .map((c: ToolCall) => ({ role: 'tool' as const, call: c }));
       setMessages((m) => [...m, ...toolMsgs, { role: 'agent', text: data.reply ?? '' }]);
       setRemaining(typeof data.remaining === 'number' ? data.remaining : null);
@@ -93,7 +90,7 @@ export default function DemoClient() {
         <div className="space-y-3">
           {messages.map((m, i) => {
             if (m.role === 'tool') {
-              const label = TOOL_LABEL[m.call.name] ?? m.call.name;
+              const label = toolLabel(m.call) ?? m.call.name;
               return (
                 <div key={i} className="flex justify-center">
                   <span

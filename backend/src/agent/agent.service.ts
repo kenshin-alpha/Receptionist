@@ -75,6 +75,18 @@ export function describePendingAction(a: PendingAction): string {
     return `CANCEL — ${a.label || 'the appointment'}`;
 }
 
+/**
+ * Code-written question for a proposal that just stored a pending action.
+ * Called straight after the tool result, bypassing the model — so the model
+ * can never tell the patient something is already done when it isn't.
+ */
+export function writeProposalQuestion(toolName: string, result: any): string {
+    const label: string = result?.label || 'that';
+    if (toolName === 'cancel_appointment') return `Just to confirm, shall I cancel ${label}?`;
+    if (toolName === 'reschedule_appointment') return `Just to confirm, shall I reschedule to ${label}?`;
+    return `Just to confirm, shall I book ${label}?`;
+}
+
 function describeToolResult(name: string, result: any): string | null {
     const label = result?.label;
     if (name === 'confirm_pending_action' && result?.appointmentId) {
@@ -229,6 +241,26 @@ export class AgentService {
                         name,
                         content: JSON.stringify(result),
                     });
+
+                    // End the turn in code the moment a side-effecting tool
+                    // reports a decisive outcome — a stored proposal or an
+                    // executed action. Letting the model narrate those has
+                    // caused wrong past-tense replies ("your appointment has
+                    // been cancelled" for a proposal) and wastes a Groq call.
+                    if (ok) {
+                        const r = result as any;
+                        if (r?.status === 'awaiting_confirmation') {
+                            const reply = writeProposalQuestion(name, r);
+                            await this.conversations.appendMessage(conversation, 'agent', reply);
+                            return { reply, toolCalls: auditLog };
+                        }
+                        if (name === 'confirm_pending_action' && r?.appointmentId) {
+                            const reply =
+                                describeToolResult(name, r) ?? "I've got that done for you.";
+                            await this.conversations.appendMessage(conversation, 'agent', reply);
+                            return { reply, toolCalls: auditLog };
+                        }
+                    }
                 }
                 continue;
             }
