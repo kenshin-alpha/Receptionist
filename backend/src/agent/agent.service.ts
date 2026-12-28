@@ -53,6 +53,22 @@ export function localDateTimeToUtc(date: string, time: string, zone: string): Da
     return dt.toUTC().toJSDate();
 }
 
+/**
+ * Something real happened this turn — either an execution landed (a
+ * confirm_pending_action that produced an appointmentId) or at least one
+ * proposal is now awaiting confirmation. Used to decide whether a 429 can
+ * safely be reported as "busy" (it can't, when the patient has already been
+ * booked or we owe them a confirmation question).
+ */
+export function hasSideEffectOrProposal(auditLog: { name: string; result: any; succeeded: boolean }[]): boolean {
+    for (const c of auditLog) {
+        if (!c.succeeded) continue;
+        if (c.name === 'confirm_pending_action' && c.result?.appointmentId) return true;
+        if (c.result?.status === 'awaiting_confirmation') return true;
+    }
+    return false;
+}
+
 export function describePendingAction(a: PendingAction): string {
     if (a.type === 'book') return `BOOK — ${a.label}`;
     if (a.type === 'reschedule') return `RESCHEDULE — to ${a.label}`;
@@ -163,6 +179,15 @@ export class AgentService {
                     continue;
                 }
                 if (status === 429) {
+                    // If something real already happened this turn (an
+                    // execution or a proposal), tell the patient about THAT —
+                    // do not swallow a successful booking behind a "busy"
+                    // notice. Only when neither happened is the busy message
+                    // the honest reply, and only then do we refund the demo
+                    // counter.
+                    if (hasSideEffectOrProposal(auditLog)) {
+                        return this.finishWithFallback(conversation, auditLog);
+                    }
                     return this.finishWithBusyMessage(conversation, auditLog);
                 }
                 return this.finishWithFallback(conversation, auditLog);
