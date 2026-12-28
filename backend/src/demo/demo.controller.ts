@@ -154,7 +154,9 @@ export class DemoController {
             body.message,
         );
 
-        const nextCount = count + 1;
+        // Upstream rate-limit (Groq 429) wasn't the patient's fault, so don't
+        // burn one of their 20 demo messages on it.
+        const nextCount = result.rateLimited ? count : count + 1;
         const isProd = process.env.NODE_ENV === 'production';
         res.cookie(
             DEMO_COOKIE,
@@ -173,6 +175,7 @@ export class DemoController {
             toolCalls: result.toolCalls,
             remaining: MESSAGE_LIMIT - nextCount,
             limitReached: nextCount >= MESSAGE_LIMIT,
+            rateLimited: result.rateLimited ?? false,
         };
     }
 }

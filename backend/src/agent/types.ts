@@ -35,4 +35,6 @@ export interface AgentReply {
         result: unknown;
         succeeded: boolean;
     }[];
+    /** True when the final failure mode was an upstream 429 from the model provider. */
+    rateLimited?: boolean;
 }
