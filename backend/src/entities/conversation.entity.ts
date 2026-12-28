@@ -14,6 +14,34 @@ import { AgentAction } from './agent-action.entity';
 
 export type Channel = 'whatsapp' | 'web_chat';
 
+/**
+ * A side-effecting action proposed by the agent, held until the patient
+ * confirms it in a FOLLOW-UP message. See AgentService confirmation flow.
+ *
+ * - createdForMessageId: the patient message that produced this proposal.
+ *   confirm_pending_action is refused while handling the same message, so
+ *   the model cannot book twice in one turn.
+ * - createdAtIso: wall-clock; the pending expires after 15 minutes.
+ */
+export type PendingActionBase = {
+    createdForMessageId: string;
+    createdAtIso: string;
+    label: string;
+};
+export type PendingAction =
+    | (PendingActionBase & {
+          type: 'book';
+          serviceId: string;
+          practitionerId: string;
+          startsAtUtc: string;
+      })
+    | (PendingActionBase & {
+          type: 'reschedule';
+          appointmentId: string;
+          newStartsAtUtc: string;
+      })
+    | (PendingActionBase & { type: 'cancel'; appointmentId: string });
+
 @Entity({ name: 'conversations' })
 export class Conversation {
     @PrimaryGeneratedColumn('uuid')
@@ -32,6 +60,9 @@ export class Conversation {
 
     @Column({ type: 'text', name: 'channel_identifier' })
     channelIdentifier: string;
+
+    @Column({ type: 'jsonb', name: 'pending_action', nullable: true })
+    pendingAction: PendingAction | null;
 
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz'})
     createdAt: Date;

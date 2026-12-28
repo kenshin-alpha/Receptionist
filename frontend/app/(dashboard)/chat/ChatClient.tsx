@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Clinic, Patient, Practitioner, PUBLIC_API_URL, Service } from '../../lib/api';
+import { FormattedText } from '../../../components/FormattedText';
 
 export default function ChatClient({
   boot,
@@ -71,13 +72,13 @@ export default function ChatClient({
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div
                 className={
-                  'max-w-xl whitespace-pre-wrap rounded-lg px-4 py-2 text-sm ' +
+                  'max-w-xl rounded-lg px-4 py-2 text-sm ' +
                   (m.role === 'user'
                     ? 'bg-blue-600 text-white'
                     : 'bg-neutral-100 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100')
                 }
               >
-                {m.text}
+                <FormattedText text={m.text} />
               </div>
             </div>
           ))}
