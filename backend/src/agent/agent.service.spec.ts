@@ -85,6 +85,81 @@ describe('AgentService.runTool tenant+patient isolation', () => {
     });
 });
 
+describe('AgentService.handleMessage finishWithFallback', () => {
+    it('writes a code-based confirmation when the final model call fails after a successful book', async () => {
+        const config = { get: () => 'dummy', getOrThrow: () => 'x' } as any;
+        const APPT_ID_LOCAL = '22222222-2222-4222-8222-222222222222';
+        const booking = {
+            book: jest.fn(async () => ({ id: APPT_ID_LOCAL, startsAt: new Date(), endsAt: new Date() })),
+        } as any;
+        const apptRepo = { findOne: jest.fn() } as any;
+        const savedReplies: string[] = [];
+        const convos = {
+            appendMessage: jest.fn(async (_c: any, role: string, content: string) => {
+                if (role === 'agent') savedReplies.push(content);
+            }),
+            appendAction: jest.fn(),
+            getHistoryForLLM: jest.fn(async () => []),
+        } as any;
+
+        const svc = new AgentService(config, booking, convos, apptRepo);
+
+        let call = 0;
+        (svc as any).getClient = () => ({
+            chat: {
+                completions: {
+                    create: async () => {
+                        call++;
+                        if (call === 1) {
+                            return {
+                                choices: [
+                                    {
+                                        message: {
+                                            content: null,
+                                            tool_calls: [
+                                                {
+                                                    id: 't1',
+                                                    function: {
+                                                        name: 'book_appointment',
+                                                        arguments: JSON.stringify({
+                                                            serviceId: '11111111-1111-4111-8111-111111111111',
+                                                            practitionerId: '11111111-1111-4111-8111-111111111112',
+                                                            startsAtUtc: '2027-07-01T09:00:00Z',
+                                                        }),
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            };
+                        }
+                        throw Object.assign(new Error('timed out'), { status: 408 });
+                    },
+                },
+            },
+        });
+
+        const result = await svc.handleMessage(
+            {
+                clinicId: 'c',
+                patientId: 'p',
+                clinicName: 'C',
+                clinicTimezone: 'Europe/Dublin',
+                practitioners: [],
+                services: [],
+                upcomingAppointments: [],
+            } as any,
+            {} as any,
+            'confirm',
+        );
+
+        expect(result.reply).toMatch(/booked/i);
+        expect(savedReplies).toHaveLength(1);
+        expect(booking.book).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('AgentService.handleMessage does not duplicate the user message', () => {
     it('sends history exactly once to the LLM', async () => {
         const config = { get: () => 'dummy', getOrThrow: () => 'x' } as any;
