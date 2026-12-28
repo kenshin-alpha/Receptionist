@@ -225,17 +225,38 @@ export class AgentService {
         conversation: Conversation,
         auditLog: AgentReply['toolCalls'],
     ): Promise<AgentReply> {
+        // A side effect only counts if the appointment row actually moved —
+        // not if the tool merely stored a pending proposal.
         const lastSideEffect = [...auditLog].reverse().find(
             (c) =>
                 c.succeeded &&
+                c.result?.status !== 'awaiting_confirmation' &&
+                c.result?.appointmentId &&
                 (c.name === 'book_appointment' ||
                     c.name === 'reschedule_appointment' ||
-                    c.name === 'cancel_appointment'),
+                    c.name === 'cancel_appointment' ||
+                    c.name === 'confirm_pending_action'),
         );
-        const reply = lastSideEffect
-            ? (describeToolResult(lastSideEffect.name, lastSideEffect.result) ??
-              "I've got that done for you.")
-            : "I'm having trouble completing that right now. Please try again in a moment.";
+        const lastProposal = [...auditLog].reverse().find(
+            (c) => c.succeeded && c.result?.status === 'awaiting_confirmation',
+        );
+        let reply: string;
+        if (lastSideEffect) {
+            reply =
+                describeToolResult(lastSideEffect.name, lastSideEffect.result) ??
+                "I've got that done for you.";
+        } else if (lastProposal) {
+            const label = lastProposal.result?.label ?? 'that';
+            const verb =
+                lastProposal.name === 'cancel_appointment'
+                    ? 'cancel'
+                    : lastProposal.name === 'reschedule_appointment'
+                      ? 'reschedule to'
+                      : 'book';
+            reply = `Just to confirm — shall I ${verb} ${label}?`;
+        } else {
+            reply = "I'm having trouble completing that right now. Please try again in a moment.";
+        }
         await this.conversations.appendMessage(conversation, 'agent', reply);
         return { reply, toolCalls: auditLog };
     }
