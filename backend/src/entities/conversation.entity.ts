@@ -16,12 +16,31 @@ export type Channel = 'whatsapp' | 'web_chat';
 
 /**
  * A side-effecting action proposed by the agent, held until the patient
- * confirms it in a follow-up message. See AgentService confirmation flow.
+ * confirms it in a FOLLOW-UP message. See AgentService confirmation flow.
+ *
+ * - createdForMessageId: the patient message that produced this proposal.
+ *   confirm_pending_action is refused while handling the same message, so
+ *   the model cannot book twice in one turn.
+ * - createdAtIso: wall-clock; the pending expires after 15 minutes.
  */
+export type PendingActionBase = {
+    createdForMessageId: string;
+    createdAtIso: string;
+    label: string;
+};
 export type PendingAction =
-    | { type: 'book'; serviceId: string; practitionerId: string; startsAtUtc: string; label: string }
-    | { type: 'reschedule'; appointmentId: string; newStartsAtUtc: string; label: string }
-    | { type: 'cancel'; appointmentId: string; label: string };
+    | (PendingActionBase & {
+          type: 'book';
+          serviceId: string;
+          practitionerId: string;
+          startsAtUtc: string;
+      })
+    | (PendingActionBase & {
+          type: 'reschedule';
+          appointmentId: string;
+          newStartsAtUtc: string;
+      })
+    | (PendingActionBase & { type: 'cancel'; appointmentId: string });
 
 @Entity({ name: 'conversations' })
 export class Conversation {

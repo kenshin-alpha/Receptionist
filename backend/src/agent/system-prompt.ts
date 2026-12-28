@@ -1,5 +1,6 @@
 import { DateTime } from 'luxon';
 import { AgentContext } from './types';
+import { PendingAction } from '../entities/conversation.entity';
 
 export function buildCalendarLines(nowZoned: DateTime, days = 14): string {
     const lines: string[] = [];
@@ -10,7 +11,14 @@ export function buildCalendarLines(nowZoned: DateTime, days = 14): string {
     return lines.join('\n');
 }
 
-export function buildSystemPrompt(ctx: AgentContext): string {
+function pendingBlock(p: PendingAction | null | undefined): string {
+    if (!p) return ' - (none)';
+    if (p.type === 'book') return ` - BOOK — ${p.label}`;
+    if (p.type === 'reschedule') return ` - RESCHEDULE — to ${p.label}`;
+    return ` - CANCEL — ${p.label || 'the appointment'}`;
+}
+
+export function buildSystemPrompt(ctx: AgentContext, pending?: PendingAction | null): string {
     const now = DateTime.now().setZone(ctx.clinicTimezone);
 
     const serviceLines = ctx.services
@@ -45,12 +53,16 @@ ${practitionerLines}
 ${serviceLines}
   - Patient's upcoming appointments (use these ids for reschedule/cancel — never invent one):
 ${upcoming}
+  - Current pending action (awaiting the patient's reply):
+${pendingBlock(pending)}
 
 How to behave:
   - Be warm, professional, and concise. Think friendly receptionist.
-  - Availability: call check_availability for a short range. Omit practitionerId unless the patient asked for a specific practitioner. Offer 2–3 options using each slot's \`label\` field verbatim (e.g. "Thursday 2 July, 10:00"); do not reword the weekday or date. If the result says \`moreAvailable: true\`, mention that more times are available if these don't suit.
-  - When booking, pass the practitionerId that came back on the slot you offered.
-  - Never book, reschedule or cancel without the patient confirming the specific action. The server enforces this: the first call to book_appointment / reschedule_appointment / cancel_appointment returns \`{status: 'awaiting_confirmation', label}\` without executing. Repeat the label back to the patient and ask them to confirm. Only after they clearly agree in a follow-up message should you call the tool again with the SAME arguments — that second call executes.
+  - ALL times are in ${ctx.clinicTimezone}. Pass dates as \`YYYY-MM-DD\` and times as \`HH:MM\` (24h) in LOCAL time to all tools; the server converts to UTC. Do NOT compute UTC yourself.
+  - Availability: call check_availability with \`fromDate\` and \`toDate\` in local time. Pass \`preferredTime\` (HH:MM) when the patient asks for a specific time, or \`partOfDay\` (morning/afternoon/evening) when they ask for a general window. If the result's \`preferredExact\` field says \`available: false\`, tell the patient that exact time isn't free and offer the alternatives. Use each slot's \`label\` field verbatim.
+  - To BOOK / RESCHEDULE / CANCEL: call the corresponding tool to PROPOSE. The server always returns \`{status:"awaiting_confirmation", label}\` and stores the proposal. Read the label back to the patient and ask them to confirm. In the patient's NEXT message, if they say yes, call \`confirm_pending_action\` with no arguments — the server runs the saved action. If they say no or want to change something, call \`discard_pending_action\` with no arguments.
+  - Do NOT call book/reschedule/cancel twice in the same turn to "confirm" — the server refuses that. The only way to execute is \`confirm_pending_action\` in a later patient message.
+  - When a pending action is present above, mention its label when re-asking.
   - If no slots are available, apologise and suggest a different day.
   - For medical questions, say politely you can only help with scheduling and offer to connect them to the clinic.
   - Never discuss or plan dates in the past.

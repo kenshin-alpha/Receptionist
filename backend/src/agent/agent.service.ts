@@ -30,6 +30,9 @@ function requireIsoDate(name: string, v: unknown): Date {
 const MAX_TOOL_ITERATIONS = 6;
 const MODEL_CALL_TIMEOUT_MS = 10_000;
 const TOTAL_BUDGET_MS = 20_000;
+export const PENDING_ACTION_TTL_MS = 15 * 60 * 1000;
+/** Smallest remaining-time window that is worth starting a model call in. */
+const MIN_MODEL_CALL_MS = 2_000;
 
 /** "Tuesday 29 December, 09:00" in the clinic timezone. */
 export function formatSlotLabel(startsAtUtc: Date | string, tz: string): string {
@@ -37,44 +40,32 @@ export function formatSlotLabel(startsAtUtc: Date | string, tz: string): string 
     return d.setZone(tz).toFormat("cccc d LLLL, HH:mm");
 }
 
-function sameInstant(a: string, b: string): boolean {
-    const ta = Date.parse(a);
-    const tb = Date.parse(b);
-    return !isNaN(ta) && ta === tb;
+/**
+ * Convert a clinic-local wall-clock date + time (YYYY-MM-DD + HH:MM) to the
+ * matching UTC instant, honouring DST on the given day. Throws on invalid.
+ */
+export function localDateTimeToUtc(date: string, time: string, zone: string): Date {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('date must be YYYY-MM-DD');
+    if (!/^\d{1,2}:\d{2}$/.test(time)) throw new Error('time must be HH:MM');
+    const [h, m] = time.split(':').map((x) => parseInt(x, 10));
+    const dt = DateTime.fromISO(`${date}T00:00`, { zone }).set({ hour: h, minute: m });
+    if (!dt.isValid) throw new Error(`invalid local datetime: ${dt.invalidExplanation ?? ''}`);
+    return dt.toUTC().toJSDate();
 }
 
-function pendingMatches(stored: PendingAction | null, proposed: PendingAction): boolean {
-    if (!stored || stored.type !== proposed.type) return false;
-    if (stored.type === 'book' && proposed.type === 'book') {
-        return (
-            stored.serviceId === proposed.serviceId &&
-            stored.practitionerId === proposed.practitionerId &&
-            sameInstant(stored.startsAtUtc, proposed.startsAtUtc)
-        );
-    }
-    if (stored.type === 'reschedule' && proposed.type === 'reschedule') {
-        return (
-            stored.appointmentId === proposed.appointmentId &&
-            sameInstant(stored.newStartsAtUtc, proposed.newStartsAtUtc)
-        );
-    }
-    if (stored.type === 'cancel' && proposed.type === 'cancel') {
-        return stored.appointmentId === proposed.appointmentId;
-    }
-    return false;
+export function describePendingAction(a: PendingAction): string {
+    if (a.type === 'book') return `BOOK — ${a.label}`;
+    if (a.type === 'reschedule') return `RESCHEDULE — to ${a.label}`;
+    return `CANCEL — ${a.label || 'the appointment'}`;
 }
 
 function describeToolResult(name: string, result: any): string | null {
-    if (name === 'book_appointment' && result?.appointmentId) {
-        return `You're booked.${
-            result?.label ? ` ${result.label}.` : ''
-        } A member of staff may follow up to confirm details.`;
-    }
-    if (name === 'reschedule_appointment' && result?.appointmentId) {
-        return `Rescheduled.${result?.label ? ` New time: ${result.label}.` : ''}`;
-    }
-    if (name === 'cancel_appointment' && result?.appointmentId) {
-        return 'Your appointment has been cancelled.';
+    const label = result?.label;
+    if (name === 'confirm_pending_action' && result?.appointmentId) {
+        const kind = result?.kind;
+        if (kind === 'book') return `You're booked.${label ? ` ${label}.` : ''} A member of staff may follow up to confirm details.`;
+        if (kind === 'reschedule') return `Rescheduled.${label ? ` New time: ${label}.` : ''}`;
+        if (kind === 'cancel') return 'Your appointment has been cancelled.';
     }
     return null;
 }
@@ -120,43 +111,48 @@ export class AgentService {
         conversation: Conversation,
         userMessage: string,
     ): Promise<AgentReply> {
-        await this.conversations.appendMessage(conversation, 'patient', userMessage);
+        const saved = await this.conversations.appendMessage(conversation, 'patient', userMessage);
+        const currentMessageId = saved.id;
 
-        // getHistoryForLLM already includes the user message we just saved,
-        // so we do not re-append it here (doing so showed the model the
-        // same message twice in a row).
         const history = await this.conversations.getHistoryForLLM(conversation, 20);
         const messages: ChatMessage[] = [
-            { role: 'system', content: buildSystemPrompt(ctx) },
+            { role: 'system', content: buildSystemPrompt(ctx, conversation.pendingAction) },
             ...history,
         ];
 
         const auditLog: AgentReply['toolCalls'] = [];
         const start = Date.now();
-        const budgetExceeded = () => Date.now() - start > TOTAL_BUDGET_MS;
+        const remaining = () => TOTAL_BUDGET_MS - (Date.now() - start);
 
         for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
-            if (budgetExceeded()) {
-                this.logger.warn(`Agent total budget exceeded after ${Date.now() - start}ms`);
+            const left = remaining();
+            if (left < MIN_MODEL_CALL_MS) {
+                this.logger.warn(`Agent budget too low to start iter=${i} (remaining=${left}ms)`);
                 return this.finishWithFallback(conversation, auditLog);
             }
 
             let completion;
             const callStart = Date.now();
+            const perCallTimeout = Math.min(MODEL_CALL_TIMEOUT_MS, left);
             try {
-                completion = await this.getClient().chat.completions.create({
-                    model: this.model,
-                    messages: messages as any,
-                    tools: tools as any,
-                    tool_choice: 'auto',
-                    temperature: 0.3,
-                });
-                this.logger.log(`groq.chat ok iter=${i} dur=${Date.now() - callStart}ms`);
+                completion = await this.getClient().chat.completions.create(
+                    {
+                        model: this.model,
+                        messages: messages as any,
+                        tools: tools as any,
+                        tool_choice: 'auto',
+                        temperature: 0.3,
+                    },
+                    { timeout: perCallTimeout },
+                );
+                this.logger.log(
+                    `groq.chat ok iter=${i} dur=${Date.now() - callStart}ms budget_left=${remaining()}ms`,
+                );
             } catch (err: any) {
                 const status = err?.status ?? err?.response?.status;
                 const code = err?.error?.error?.code ?? err?.error?.code;
                 this.logger.warn(
-                    `groq.chat err iter=${i} status=${status} code=${code} dur=${Date.now() - callStart}ms`,
+                    `groq.chat err iter=${i} status=${status} code=${code} dur=${Date.now() - callStart}ms budget_left=${remaining()}ms`,
                 );
                 if (status === 400 && (code === 'tool_use_failed' || /tool/.test(err?.message ?? ''))) {
                     messages.push({
@@ -166,8 +162,6 @@ export class AgentService {
                     });
                     continue;
                 }
-                // Timeout, 429 (retries disabled), 5xx, abort — fall back to a
-                // code-written confirmation if a side-effect succeeded.
                 return this.finishWithFallback(conversation, auditLog);
             }
 
@@ -181,6 +175,10 @@ export class AgentService {
                 });
 
                 for (const call of choice.tool_calls) {
+                    if (remaining() < 500) {
+                        this.logger.warn(`Agent budget exhausted before tool.${call.function.name}`);
+                        return this.finishWithFallback(conversation, auditLog);
+                    }
                     const name = call.function.name;
                     let args: any = {};
                     try {
@@ -190,8 +188,10 @@ export class AgentService {
                     }
 
                     const toolStart = Date.now();
-                    const { ok, result } = await this.runTool(ctx, conversation, name, args);
-                    this.logger.log(`tool.${name} ok=${ok} dur=${Date.now() - toolStart}ms`);
+                    const { ok, result } = await this.runTool(ctx, conversation, currentMessageId, name, args);
+                    this.logger.log(
+                        `tool.${name} ok=${ok} dur=${Date.now() - toolStart}ms budget_left=${remaining()}ms`,
+                    );
                     auditLog.push({ name, args, result, succeeded: ok });
                     await this.conversations.appendAction(conversation, name, args, result, ok);
 
@@ -230,15 +230,12 @@ export class AgentService {
         const lastSideEffect = [...auditLog].reverse().find(
             (c) =>
                 c.succeeded &&
-                c.result?.status !== 'awaiting_confirmation' &&
-                c.result?.appointmentId &&
-                (c.name === 'book_appointment' ||
-                    c.name === 'reschedule_appointment' ||
-                    c.name === 'cancel_appointment' ||
-                    c.name === 'confirm_pending_action'),
+                (c.result as any)?.status !== 'awaiting_confirmation' &&
+                (c.result as any)?.appointmentId &&
+                c.name === 'confirm_pending_action',
         );
         const lastProposal = [...auditLog].reverse().find(
-            (c) => c.succeeded && c.result?.status === 'awaiting_confirmation',
+            (c) => c.succeeded && (c.result as any)?.status === 'awaiting_confirmation',
         );
         let reply: string;
         if (lastSideEffect) {
@@ -246,7 +243,7 @@ export class AgentService {
                 describeToolResult(lastSideEffect.name, lastSideEffect.result) ??
                 "I've got that done for you.";
         } else if (lastProposal) {
-            const label = lastProposal.result?.label ?? 'that';
+            const label = (lastProposal.result as any)?.label ?? 'that';
             const verb =
                 lastProposal.name === 'cancel_appointment'
                     ? 'cancel'
@@ -264,154 +261,24 @@ export class AgentService {
     private async runTool(
         ctx: AgentContext,
         conversation: Conversation,
+        currentMessageId: string,
         name: string,
         args: any,
     ): Promise<{ ok: boolean; result: any }> {
         try {
             switch (name) {
-                case 'check_availability': {
-                    const serviceId = requireUuid('serviceId', args.serviceId);
-                    const practitionerId = args.practitionerId
-                        ? requireUuid('practitionerId', args.practitionerId)
-                        : undefined;
-                    const fromUtc = requireIsoDate('fromUtc', args.fromUtc);
-                    const toUtc = requireIsoDate('toUtc', args.toUtc);
-                    const allSlots = await this.booking.getAvailableSlots({
-                        clinicId: ctx.clinicId,
-                        practitionerId,
-                        serviceId,
-                        fromUtc,
-                        toUtc,
-                    });
-                    // Hand the model a short, pre-labeled list so it never has
-                    // to compute a weekday itself. Say explicitly when more
-                    // exist so it can offer to look further.
-                    const limit = 3;
-                    const shown = allSlots.slice(0, limit).map((s) => ({
-                        startsAt: s.startsAt,
-                        endsAt: s.endsAt,
-                        practitionerId: s.practitionerId,
-                        practitionerName: s.practitionerName,
-                        label: formatSlotLabel(s.startsAt, ctx.clinicTimezone),
-                    }));
-                    return {
-                        ok: true,
-                        result: { slots: shown, moreAvailable: allSlots.length > shown.length },
-                    };
-                }
-                case 'book_appointment': {
-                    const serviceId = requireUuid('serviceId', args.serviceId);
-                    const practitionerId = requireUuid('practitionerId', args.practitionerId);
-                    const startsAtUtc = requireIsoDate('startsAtUtc', args.startsAtUtc);
-                    const proposed: PendingAction = {
-                        type: 'book',
-                        serviceId,
-                        practitionerId,
-                        startsAtUtc: startsAtUtc.toISOString(),
-                        label: formatSlotLabel(startsAtUtc, ctx.clinicTimezone),
-                    };
-                    if (!pendingMatches(conversation.pendingAction, proposed)) {
-                        await this.setPending(conversation, proposed);
-                        return {
-                            ok: true,
-                            result: {
-                                status: 'awaiting_confirmation',
-                                label: proposed.label,
-                                note: 'Do NOT call this tool again until the patient confirms this exact action.',
-                            },
-                        };
-                    }
-                    // Idempotent: if this patient already has a booked
-                    // appointment with this practitioner at this start, return
-                    // it instead of creating a duplicate (handles retries).
-                    const existing = await this.appointments.findOne({
-                        where: {
-                            clinic: { id: ctx.clinicId },
-                            patient: { id: ctx.patientId },
-                            practitioner: { id: practitionerId },
-                            startsAt: startsAtUtc,
-                            status: 'booked',
-                        },
-                    });
-                    const appt = existing
-                        ? existing
-                        : await this.booking.book({
-                              clinicId: ctx.clinicId,
-                              practitionerId,
-                              patientId: ctx.patientId,
-                              serviceId,
-                              startsAtUtc,
-                          });
-                    await this.clearPending(conversation);
-                    return {
-                        ok: true,
-                        result: {
-                            appointmentId: appt.id,
-                            startsAt: appt.startsAt,
-                            endsAt: appt.endsAt,
-                            label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
-                            idempotent: Boolean(existing),
-                        },
-                    };
-                }
-                case 'reschedule_appointment': {
-                    const appointmentId = requireUuid('appointmentId', args.appointmentId);
-                    const newStartsAt = requireIsoDate('newStartsAtUtc', args.newStartsAtUtc);
-                    await this.assertAppointmentForPatient(appointmentId, ctx);
-                    const proposed: PendingAction = {
-                        type: 'reschedule',
-                        appointmentId,
-                        newStartsAtUtc: newStartsAt.toISOString(),
-                        label: formatSlotLabel(newStartsAt, ctx.clinicTimezone),
-                    };
-                    if (!pendingMatches(conversation.pendingAction, proposed)) {
-                        await this.setPending(conversation, proposed);
-                        return {
-                            ok: true,
-                            result: {
-                                status: 'awaiting_confirmation',
-                                label: proposed.label,
-                                note: 'Do NOT call this tool again until the patient confirms this exact action.',
-                            },
-                        };
-                    }
-                    const appt = await this.booking.reschedule(appointmentId, newStartsAt);
-                    await this.clearPending(conversation);
-                    return {
-                        ok: true,
-                        result: {
-                            appointmentId: appt.id,
-                            startsAt: appt.startsAt,
-                            label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
-                        },
-                    };
-                }
-                case 'cancel_appointment': {
-                    const appointmentId = requireUuid('appointmentId', args.appointmentId);
-                    await this.assertAppointmentForPatient(appointmentId, ctx);
-                    const existing = await this.appointments.findOne({
-                        where: { id: appointmentId },
-                    });
-                    const proposed: PendingAction = {
-                        type: 'cancel',
-                        appointmentId,
-                        label: existing ? formatSlotLabel(existing.startsAt, ctx.clinicTimezone) : '',
-                    };
-                    if (!pendingMatches(conversation.pendingAction, proposed)) {
-                        await this.setPending(conversation, proposed);
-                        return {
-                            ok: true,
-                            result: {
-                                status: 'awaiting_confirmation',
-                                label: proposed.label,
-                                note: 'Do NOT call this tool again until the patient confirms this exact action.',
-                            },
-                        };
-                    }
-                    const appt = await this.booking.cancel(appointmentId);
-                    await this.clearPending(conversation);
-                    return { ok: true, result: { appointmentId: appt.id, status: appt.status } };
-                }
+                case 'check_availability':
+                    return await this.checkAvailabilityTool(ctx, args);
+                case 'book_appointment':
+                    return await this.proposeBookTool(ctx, conversation, currentMessageId, args);
+                case 'reschedule_appointment':
+                    return await this.proposeRescheduleTool(ctx, conversation, currentMessageId, args);
+                case 'cancel_appointment':
+                    return await this.proposeCancelTool(ctx, conversation, currentMessageId, args);
+                case 'confirm_pending_action':
+                    return await this.confirmPendingActionTool(ctx, conversation, currentMessageId);
+                case 'discard_pending_action':
+                    return await this.discardPendingActionTool(conversation);
                 default:
                     return { ok: false, result: { error: `Unknown tool: ${name}` } };
             }
@@ -421,6 +288,266 @@ export class AgentService {
                 result: { error: err?.response?.message ?? err?.message ?? 'Tool failed' },
             };
         }
+    }
+
+    private async checkAvailabilityTool(ctx: AgentContext, args: any): Promise<{ ok: boolean; result: any }> {
+        const serviceId = requireUuid('serviceId', args.serviceId);
+        const practitionerId = args.practitionerId
+            ? requireUuid('practitionerId', args.practitionerId)
+            : undefined;
+        const fromDate: string = args.fromDate;
+        const toDate: string = args.toDate;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw new Error('fromDate must be YYYY-MM-DD');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(toDate)) throw new Error('toDate must be YYYY-MM-DD');
+        const tz = ctx.clinicTimezone;
+        const fromUtc = DateTime.fromISO(`${fromDate}T00:00`, { zone: tz }).toUTC().toJSDate();
+        const toUtc = DateTime.fromISO(`${toDate}T00:00`, { zone: tz })
+            .plus({ days: 1 })
+            .toUTC()
+            .toJSDate();
+        const preferredTime: string | undefined = args.preferredTime;
+        const partOfDay: 'morning' | 'afternoon' | 'evening' | undefined = args.partOfDay;
+
+        const allSlots = await this.booking.getAvailableSlots({
+            clinicId: ctx.clinicId,
+            practitionerId,
+            serviceId,
+            fromUtc,
+            toUtc,
+        });
+
+        const inPartOfDay = (iso: string | Date) => {
+            if (!partOfDay) return true;
+            const h = DateTime.fromJSDate(new Date(iso as any)).setZone(tz).hour;
+            if (partOfDay === 'morning') return h < 12;
+            if (partOfDay === 'afternoon') return h >= 12 && h < 17;
+            return h >= 17;
+        };
+        const filtered = allSlots.filter((s) => inPartOfDay(s.startsAt));
+
+        // Merge identical instants across practitioners — avoid showing the
+        // "same time twice" the review called out. Keep the first entry.
+        const byInstant = new Map<string, any>();
+        for (const s of filtered) {
+            const key = new Date(s.startsAt as any).toISOString();
+            if (!byInstant.has(key)) byInstant.set(key, s);
+        }
+        let unique = [...byInstant.values()];
+
+        // If the patient mentioned a time, rank by proximity; else spread out.
+        let ranked = unique;
+        if (preferredTime && /^\d{1,2}:\d{2}$/.test(preferredTime)) {
+            const [ph, pm] = preferredTime.split(':').map((x) => parseInt(x, 10));
+            const pref = ph * 60 + pm;
+            ranked = [...unique].sort((a, b) => {
+                const da = DateTime.fromJSDate(new Date(a.startsAt as any)).setZone(tz);
+                const db = DateTime.fromJSDate(new Date(b.startsAt as any)).setZone(tz);
+                return Math.abs(da.hour * 60 + da.minute - pref) - Math.abs(db.hour * 60 + db.minute - pref);
+            });
+        } else if (unique.length > 3) {
+            // Spread: pick first, middle, last.
+            ranked = [unique[0], unique[Math.floor(unique.length / 2)], unique[unique.length - 1]];
+        }
+        const shown = ranked.slice(0, 3).map((s) => ({
+            startsAt: s.startsAt,
+            endsAt: s.endsAt,
+            practitionerId: s.practitionerId,
+            practitionerName: s.practitionerName,
+            label: formatSlotLabel(s.startsAt, tz),
+        }));
+
+        let preferredExact: { available: boolean; label?: string } | undefined;
+        if (preferredTime) {
+            const match = unique.find((s) => {
+                const d = DateTime.fromJSDate(new Date(s.startsAt as any)).setZone(tz);
+                return d.toFormat('HH:mm') === preferredTime.padStart(5, '0');
+            });
+            preferredExact = match
+                ? { available: true, label: formatSlotLabel(match.startsAt, tz) }
+                : { available: false };
+        }
+
+        return {
+            ok: true,
+            result: {
+                slots: shown,
+                moreAvailable: unique.length > shown.length,
+                preferredExact,
+            },
+        };
+    }
+
+    private async proposeBookTool(
+        ctx: AgentContext,
+        conversation: Conversation,
+        currentMessageId: string,
+        args: any,
+    ): Promise<{ ok: boolean; result: any }> {
+        const serviceId = requireUuid('serviceId', args.serviceId);
+        const practitionerId = requireUuid('practitionerId', args.practitionerId);
+        const startsAtUtc = localDateTimeToUtc(args.date, args.time, ctx.clinicTimezone);
+        const label = formatSlotLabel(startsAtUtc, ctx.clinicTimezone);
+        const proposed: PendingAction = {
+            type: 'book',
+            serviceId,
+            practitionerId,
+            startsAtUtc: startsAtUtc.toISOString(),
+            label,
+            createdForMessageId: currentMessageId,
+            createdAtIso: new Date().toISOString(),
+        };
+        await this.setPending(conversation, proposed);
+        return {
+            ok: true,
+            result: {
+                status: 'awaiting_confirmation',
+                label,
+                note: 'Stored. Ask the patient to confirm. On their NEXT message, call confirm_pending_action with no args.',
+            },
+        };
+    }
+
+    private async proposeRescheduleTool(
+        ctx: AgentContext,
+        conversation: Conversation,
+        currentMessageId: string,
+        args: any,
+    ): Promise<{ ok: boolean; result: any }> {
+        const appointmentId = requireUuid('appointmentId', args.appointmentId);
+        const newStartsAt = localDateTimeToUtc(args.newDate, args.newTime, ctx.clinicTimezone);
+        await this.assertAppointmentForPatient(appointmentId, ctx);
+        const label = formatSlotLabel(newStartsAt, ctx.clinicTimezone);
+        const proposed: PendingAction = {
+            type: 'reschedule',
+            appointmentId,
+            newStartsAtUtc: newStartsAt.toISOString(),
+            label,
+            createdForMessageId: currentMessageId,
+            createdAtIso: new Date().toISOString(),
+        };
+        await this.setPending(conversation, proposed);
+        return {
+            ok: true,
+            result: {
+                status: 'awaiting_confirmation',
+                label,
+                note: 'Stored. Ask the patient to confirm. On their NEXT message, call confirm_pending_action with no args.',
+            },
+        };
+    }
+
+    private async proposeCancelTool(
+        ctx: AgentContext,
+        conversation: Conversation,
+        currentMessageId: string,
+        args: any,
+    ): Promise<{ ok: boolean; result: any }> {
+        const appointmentId = requireUuid('appointmentId', args.appointmentId);
+        await this.assertAppointmentForPatient(appointmentId, ctx);
+        const existing = await this.appointments.findOne({ where: { id: appointmentId } });
+        const label = existing ? formatSlotLabel(existing.startsAt, ctx.clinicTimezone) : '';
+        const proposed: PendingAction = {
+            type: 'cancel',
+            appointmentId,
+            label,
+            createdForMessageId: currentMessageId,
+            createdAtIso: new Date().toISOString(),
+        };
+        await this.setPending(conversation, proposed);
+        return {
+            ok: true,
+            result: {
+                status: 'awaiting_confirmation',
+                label,
+                note: 'Stored. Ask the patient to confirm. On their NEXT message, call confirm_pending_action with no args.',
+            },
+        };
+    }
+
+    private async confirmPendingActionTool(
+        ctx: AgentContext,
+        conversation: Conversation,
+        currentMessageId: string,
+    ): Promise<{ ok: boolean; result: any }> {
+        const p = conversation.pendingAction;
+        if (!p) return { ok: false, result: { error: 'No pending action to confirm.' } };
+        if (p.createdForMessageId === currentMessageId) {
+            return {
+                ok: false,
+                result: {
+                    error:
+                        'Confirmation refused: this pending action was created by the current patient message. Wait for the patient to reply, then try again.',
+                },
+            };
+        }
+        const ageMs = Date.now() - Date.parse(p.createdAtIso);
+        if (isNaN(ageMs) || ageMs > PENDING_ACTION_TTL_MS) {
+            await this.clearPending(conversation);
+            return {
+                ok: false,
+                result: { error: 'Pending action expired (older than 15 minutes). Please propose it again.' },
+            };
+        }
+
+        if (p.type === 'book') {
+            const startsAtUtc = new Date(p.startsAtUtc);
+            // Idempotency against patient-level duplicate on retry.
+            const existing = await this.appointments.findOne({
+                where: {
+                    clinic: { id: ctx.clinicId },
+                    patient: { id: ctx.patientId },
+                    practitioner: { id: p.practitionerId },
+                    startsAt: startsAtUtc,
+                    status: 'booked',
+                },
+            });
+            const appt = existing
+                ? existing
+                : await this.booking.book({
+                      clinicId: ctx.clinicId,
+                      patientId: ctx.patientId,
+                      serviceId: p.serviceId,
+                      practitionerId: p.practitionerId,
+                      startsAtUtc,
+                  });
+            await this.clearPending(conversation);
+            return {
+                ok: true,
+                result: {
+                    kind: 'book',
+                    appointmentId: appt.id,
+                    startsAt: appt.startsAt,
+                    endsAt: appt.endsAt,
+                    label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
+                    idempotent: Boolean(existing),
+                },
+            };
+        }
+        if (p.type === 'reschedule') {
+            const appt = await this.booking.reschedule(p.appointmentId, new Date(p.newStartsAtUtc));
+            await this.clearPending(conversation);
+            return {
+                ok: true,
+                result: {
+                    kind: 'reschedule',
+                    appointmentId: appt.id,
+                    startsAt: appt.startsAt,
+                    label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
+                },
+            };
+        }
+        // cancel
+        const appt = await this.booking.cancel(p.appointmentId);
+        await this.clearPending(conversation);
+        return { ok: true, result: { kind: 'cancel', appointmentId: appt.id, status: appt.status, label: p.label } };
+    }
+
+    private async discardPendingActionTool(
+        conversation: Conversation,
+    ): Promise<{ ok: boolean; result: any }> {
+        const had = Boolean(conversation.pendingAction);
+        await this.clearPending(conversation);
+        return { ok: true, result: { cleared: had } };
     }
 
     private async setPending(conversation: Conversation, action: PendingAction) {
