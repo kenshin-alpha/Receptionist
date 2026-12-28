@@ -7,14 +7,15 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL ??
   'http://localhost:3001';
 
-// Clinic name / services / practitioners change rarely. Revalidate hourly
-// so cold starts after an idle Neon branch don't block every page load.
-export const revalidate = 3600;
+// Fetch per request: Next's data cache would otherwise hold a 404 for a
+// newly created clinic until next revalidate. The backend's own CDN
+// Cache-Control (s-maxage=3600 on 200, no-store on 404) covers caching.
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   try {
-    const res = await fetch(`${API_URL}/public/clinics/${slug}`, { next: { revalidate: 3600 } });
+    const res = await fetch(`${API_URL}/public/clinics/${slug}`, { cache: 'no-store' });
     if (res.status === 404) return { title: 'Clinic not found' };
     if (!res.ok) return { title: 'Booking temporarily unavailable' };
     const data = await res.json();
@@ -53,7 +54,7 @@ export default async function BookPage({ params }: { params: Promise<{ slug: str
 
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/public/clinics/${slug}`, { next: { revalidate: 3600 } });
+    res = await fetch(`${API_URL}/public/clinics/${slug}`, { cache: 'no-store' });
   } catch {
     // Network / DNS / backend down. Do NOT cache this; let the next request retry.
     return TemporarilyUnavailable();
