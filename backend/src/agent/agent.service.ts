@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import Groq from 'groq-sdk';
+import { DateTime } from 'luxon';
 import { BookingService } from '../booking/booking.service';
 import { tools } from './tools';
 import { buildSystemPrompt } from './system-prompt';
@@ -29,6 +30,12 @@ function requireIsoDate(name: string, v: unknown): Date {
 const MAX_TOOL_ITERATIONS = 6;
 const MODEL_CALL_TIMEOUT_MS = 10_000;
 const TOTAL_BUDGET_MS = 20_000;
+
+/** "Tuesday 29 December, 09:00" in the clinic timezone. */
+export function formatSlotLabel(startsAtUtc: Date | string, tz: string): string {
+    const d = typeof startsAtUtc === 'string' ? DateTime.fromISO(startsAtUtc) : DateTime.fromJSDate(startsAtUtc);
+    return d.setZone(tz).toFormat("cccc d LLLL, HH:mm");
+}
 
 function describeToolResult(name: string, result: any): string | null {
     if (name === 'book_appointment' && result?.appointmentId) {
@@ -219,14 +226,28 @@ export class AgentService {
                         : undefined;
                     const fromUtc = requireIsoDate('fromUtc', args.fromUtc);
                     const toUtc = requireIsoDate('toUtc', args.toUtc);
-                    const slots = await this.booking.getAvailableSlots({
+                    const allSlots = await this.booking.getAvailableSlots({
                         clinicId: ctx.clinicId,
                         practitionerId,
                         serviceId,
                         fromUtc,
                         toUtc,
                     });
-                    return { ok: true, result: { slots: slots.slice(0, 20) } };
+                    // Hand the model a short, pre-labeled list so it never has
+                    // to compute a weekday itself. Say explicitly when more
+                    // exist so it can offer to look further.
+                    const limit = 3;
+                    const shown = allSlots.slice(0, limit).map((s) => ({
+                        startsAt: s.startsAt,
+                        endsAt: s.endsAt,
+                        practitionerId: s.practitionerId,
+                        practitionerName: s.practitionerName,
+                        label: formatSlotLabel(s.startsAt, ctx.clinicTimezone),
+                    }));
+                    return {
+                        ok: true,
+                        result: { slots: shown, moreAvailable: allSlots.length > shown.length },
+                    };
                 }
                 case 'book_appointment': {
                     const serviceId = requireUuid('serviceId', args.serviceId);
@@ -241,7 +262,12 @@ export class AgentService {
                     });
                     return {
                         ok: true,
-                        result: { appointmentId: appt.id, startsAt: appt.startsAt, endsAt: appt.endsAt },
+                        result: {
+                            appointmentId: appt.id,
+                            startsAt: appt.startsAt,
+                            endsAt: appt.endsAt,
+                            label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
+                        },
                     };
                 }
                 case 'reschedule_appointment': {
@@ -249,7 +275,14 @@ export class AgentService {
                     const newStartsAt = requireIsoDate('newStartsAtUtc', args.newStartsAtUtc);
                     await this.assertAppointmentForPatient(appointmentId, ctx);
                     const appt = await this.booking.reschedule(appointmentId, newStartsAt);
-                    return { ok: true, result: { appointmentId: appt.id, startsAt: appt.startsAt } };
+                    return {
+                        ok: true,
+                        result: {
+                            appointmentId: appt.id,
+                            startsAt: appt.startsAt,
+                            label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
+                        },
+                    };
                 }
                 case 'cancel_appointment': {
                     const appointmentId = requireUuid('appointmentId', args.appointmentId);
