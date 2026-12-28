@@ -9,7 +9,7 @@ import { tools } from './tools';
 import { buildSystemPrompt } from './system-prompt';
 import { AgentContext, AgentReply, ChatMessage } from './types';
 import { Appointment } from '../entities/appointment.entity';
-import { Conversation } from '../entities/conversation.entity';
+import { Conversation, PendingAction } from '../entities/conversation.entity';
 import { ConversationsService } from '../conversations/conversations.service';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,6 +35,33 @@ const TOTAL_BUDGET_MS = 20_000;
 export function formatSlotLabel(startsAtUtc: Date | string, tz: string): string {
     const d = typeof startsAtUtc === 'string' ? DateTime.fromISO(startsAtUtc) : DateTime.fromJSDate(startsAtUtc);
     return d.setZone(tz).toFormat("cccc d LLLL, HH:mm");
+}
+
+function sameInstant(a: string, b: string): boolean {
+    const ta = Date.parse(a);
+    const tb = Date.parse(b);
+    return !isNaN(ta) && ta === tb;
+}
+
+function pendingMatches(stored: PendingAction | null, proposed: PendingAction): boolean {
+    if (!stored || stored.type !== proposed.type) return false;
+    if (stored.type === 'book' && proposed.type === 'book') {
+        return (
+            stored.serviceId === proposed.serviceId &&
+            stored.practitionerId === proposed.practitionerId &&
+            sameInstant(stored.startsAtUtc, proposed.startsAtUtc)
+        );
+    }
+    if (stored.type === 'reschedule' && proposed.type === 'reschedule') {
+        return (
+            stored.appointmentId === proposed.appointmentId &&
+            sameInstant(stored.newStartsAtUtc, proposed.newStartsAtUtc)
+        );
+    }
+    if (stored.type === 'cancel' && proposed.type === 'cancel') {
+        return stored.appointmentId === proposed.appointmentId;
+    }
+    return false;
 }
 
 function describeToolResult(name: string, result: any): string | null {
@@ -64,6 +91,7 @@ export class AgentService {
         private readonly booking: BookingService,
         private readonly conversations: ConversationsService,
         @InjectRepository(Appointment) private readonly appointments: Repository<Appointment>,
+        @InjectRepository(Conversation) private readonly convoRepo: Repository<Conversation>,
     ) {
         this.apiKey = config.get<string>('GROQ_API_KEY');
         this.model = config.get<string>('GROQ_MODEL') ?? 'openai/gpt-oss-20b';
@@ -162,7 +190,7 @@ export class AgentService {
                     }
 
                     const toolStart = Date.now();
-                    const { ok, result } = await this.runTool(ctx, name, args);
+                    const { ok, result } = await this.runTool(ctx, conversation, name, args);
                     this.logger.log(`tool.${name} ok=${ok} dur=${Date.now() - toolStart}ms`);
                     auditLog.push({ name, args, result, succeeded: ok });
                     await this.conversations.appendAction(conversation, name, args, result, ok);
@@ -214,6 +242,7 @@ export class AgentService {
 
     private async runTool(
         ctx: AgentContext,
+        conversation: Conversation,
         name: string,
         args: any,
     ): Promise<{ ok: boolean; result: any }> {
@@ -253,13 +282,46 @@ export class AgentService {
                     const serviceId = requireUuid('serviceId', args.serviceId);
                     const practitionerId = requireUuid('practitionerId', args.practitionerId);
                     const startsAtUtc = requireIsoDate('startsAtUtc', args.startsAtUtc);
-                    const appt = await this.booking.book({
-                        clinicId: ctx.clinicId,
-                        practitionerId,
-                        patientId: ctx.patientId,
+                    const proposed: PendingAction = {
+                        type: 'book',
                         serviceId,
-                        startsAtUtc,
+                        practitionerId,
+                        startsAtUtc: startsAtUtc.toISOString(),
+                        label: formatSlotLabel(startsAtUtc, ctx.clinicTimezone),
+                    };
+                    if (!pendingMatches(conversation.pendingAction, proposed)) {
+                        await this.setPending(conversation, proposed);
+                        return {
+                            ok: true,
+                            result: {
+                                status: 'awaiting_confirmation',
+                                label: proposed.label,
+                                note: 'Do NOT call this tool again until the patient confirms this exact action.',
+                            },
+                        };
+                    }
+                    // Idempotent: if this patient already has a booked
+                    // appointment with this practitioner at this start, return
+                    // it instead of creating a duplicate (handles retries).
+                    const existing = await this.appointments.findOne({
+                        where: {
+                            clinic: { id: ctx.clinicId },
+                            patient: { id: ctx.patientId },
+                            practitioner: { id: practitionerId },
+                            startsAt: startsAtUtc,
+                            status: 'booked',
+                        },
                     });
+                    const appt = existing
+                        ? existing
+                        : await this.booking.book({
+                              clinicId: ctx.clinicId,
+                              practitionerId,
+                              patientId: ctx.patientId,
+                              serviceId,
+                              startsAtUtc,
+                          });
+                    await this.clearPending(conversation);
                     return {
                         ok: true,
                         result: {
@@ -267,6 +329,7 @@ export class AgentService {
                             startsAt: appt.startsAt,
                             endsAt: appt.endsAt,
                             label: formatSlotLabel(appt.startsAt, ctx.clinicTimezone),
+                            idempotent: Boolean(existing),
                         },
                     };
                 }
@@ -274,7 +337,25 @@ export class AgentService {
                     const appointmentId = requireUuid('appointmentId', args.appointmentId);
                     const newStartsAt = requireIsoDate('newStartsAtUtc', args.newStartsAtUtc);
                     await this.assertAppointmentForPatient(appointmentId, ctx);
+                    const proposed: PendingAction = {
+                        type: 'reschedule',
+                        appointmentId,
+                        newStartsAtUtc: newStartsAt.toISOString(),
+                        label: formatSlotLabel(newStartsAt, ctx.clinicTimezone),
+                    };
+                    if (!pendingMatches(conversation.pendingAction, proposed)) {
+                        await this.setPending(conversation, proposed);
+                        return {
+                            ok: true,
+                            result: {
+                                status: 'awaiting_confirmation',
+                                label: proposed.label,
+                                note: 'Do NOT call this tool again until the patient confirms this exact action.',
+                            },
+                        };
+                    }
                     const appt = await this.booking.reschedule(appointmentId, newStartsAt);
+                    await this.clearPending(conversation);
                     return {
                         ok: true,
                         result: {
@@ -287,7 +368,27 @@ export class AgentService {
                 case 'cancel_appointment': {
                     const appointmentId = requireUuid('appointmentId', args.appointmentId);
                     await this.assertAppointmentForPatient(appointmentId, ctx);
+                    const existing = await this.appointments.findOne({
+                        where: { id: appointmentId },
+                    });
+                    const proposed: PendingAction = {
+                        type: 'cancel',
+                        appointmentId,
+                        label: existing ? formatSlotLabel(existing.startsAt, ctx.clinicTimezone) : '',
+                    };
+                    if (!pendingMatches(conversation.pendingAction, proposed)) {
+                        await this.setPending(conversation, proposed);
+                        return {
+                            ok: true,
+                            result: {
+                                status: 'awaiting_confirmation',
+                                label: proposed.label,
+                                note: 'Do NOT call this tool again until the patient confirms this exact action.',
+                            },
+                        };
+                    }
                     const appt = await this.booking.cancel(appointmentId);
+                    await this.clearPending(conversation);
                     return { ok: true, result: { appointmentId: appt.id, status: appt.status } };
                 }
                 default:
@@ -299,6 +400,16 @@ export class AgentService {
                 result: { error: err?.response?.message ?? err?.message ?? 'Tool failed' },
             };
         }
+    }
+
+    private async setPending(conversation: Conversation, action: PendingAction) {
+        conversation.pendingAction = action;
+        await this.convoRepo.update({ id: conversation.id }, { pendingAction: action });
+    }
+
+    private async clearPending(conversation: Conversation) {
+        conversation.pendingAction = null;
+        await this.convoRepo.update({ id: conversation.id }, { pendingAction: null });
     }
 
     private async assertAppointmentForPatient(id: string, ctx: AgentContext) {

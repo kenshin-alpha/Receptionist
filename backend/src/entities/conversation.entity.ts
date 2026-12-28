@@ -14,6 +14,15 @@ import { AgentAction } from './agent-action.entity';
 
 export type Channel = 'whatsapp' | 'web_chat';
 
+/**
+ * A side-effecting action proposed by the agent, held until the patient
+ * confirms it in a follow-up message. See AgentService confirmation flow.
+ */
+export type PendingAction =
+    | { type: 'book'; serviceId: string; practitionerId: string; startsAtUtc: string; label: string }
+    | { type: 'reschedule'; appointmentId: string; newStartsAtUtc: string; label: string }
+    | { type: 'cancel'; appointmentId: string; label: string };
+
 @Entity({ name: 'conversations' })
 export class Conversation {
     @PrimaryGeneratedColumn('uuid')
@@ -32,6 +41,9 @@ export class Conversation {
 
     @Column({ type: 'text', name: 'channel_identifier' })
     channelIdentifier: string;
+
+    @Column({ type: 'jsonb', name: 'pending_action', nullable: true })
+    pendingAction: PendingAction | null;
 
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz'})
     createdAt: Date;
