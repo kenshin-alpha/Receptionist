@@ -162,6 +162,9 @@ export class AgentService {
                     });
                     continue;
                 }
+                if (status === 429) {
+                    return this.finishWithBusyMessage(conversation, auditLog);
+                }
                 return this.finishWithFallback(conversation, auditLog);
             }
 
@@ -221,6 +224,21 @@ export class AgentService {
      * succeeded during this turn, we write the confirmation ourselves from
      * the tool result rather than silently stranding the patient.
      */
+    /**
+     * Groq returned 429 (rate limit). Tell the patient the demo is busy and
+     * flag the reply so the caller (demo controller) can refund the user's
+     * message counter — a failure that isn't their fault shouldn't eat one
+     * of the 20 demo messages.
+     */
+    private async finishWithBusyMessage(
+        conversation: Conversation,
+        auditLog: AgentReply['toolCalls'],
+    ): Promise<AgentReply> {
+        const reply = 'The demo is busy. Please try again in about a minute.';
+        await this.conversations.appendMessage(conversation, 'agent', reply);
+        return { reply, toolCalls: auditLog, rateLimited: true };
+    }
+
     private async finishWithFallback(
         conversation: Conversation,
         auditLog: AgentReply['toolCalls'],
