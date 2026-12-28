@@ -3,12 +3,13 @@ import {
     Body,
     Controller,
     Get,
-    Header,
     NotFoundException,
     Param,
     Post,
     Query,
+    Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -44,14 +45,19 @@ export class PatientController {
     ) {}
 
     @Get()
-    @Header('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400')
-    async info(@Param('slug') slug: string) {
+    async info(@Param('slug') slug: string, @Res({ passthrough: true }) res: Response) {
         const clinic = await this.clinics.findOne({ where: { slug } });
-        if (!clinic) throw new NotFoundException();
+        if (!clinic) {
+            // Never cache 404s — a newly created clinic must become visible
+            // the moment it's inserted, not an hour later.
+            res.setHeader('Cache-Control', 'no-store');
+            throw new NotFoundException();
+        }
         const [services, practitioners] = await Promise.all([
             this.services.find({ where: { clinic: { id: clinic.id } }, order: { name: 'ASC' } }),
             this.practs.find({ where: { clinic: { id: clinic.id } }, order: { name: 'ASC' } }),
         ]);
+        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
         return {
             clinic: { id: clinic.id, slug: clinic.slug, name: clinic.name, timezone: clinic.timezone },
             services,
