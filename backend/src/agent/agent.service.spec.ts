@@ -30,7 +30,7 @@ function makeService(appointments: any[]) {
             return appointments.find((a) => a.id === id) ?? null;
         }),
     } as any;
-    return { svc: new AgentService(config, booking, convos, apptRepo), booking };
+    return { svc: new AgentService(config, booking, convos, apptRepo, { update: jest.fn() } as any), booking };
 }
 
 const APPT_ID = '11111111-1111-4111-8111-111111111111';
@@ -40,7 +40,7 @@ describe('AgentService.runTool tenant+patient isolation', () => {
         const { svc, booking } = makeService([
             { id: APPT_ID, clinic: { id: 'clinic-OTHER' }, patient: { id: 'patient-A' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: APPT_ID });
+        const result = await (svc as any).runTool(CTX, { id: 'c', pendingAction: null } as any, 'cancel_appointment', { appointmentId: APPT_ID });
         expect(result.ok).toBe(false);
         expect(result.result.error).toMatch(/not found for this patient/);
         expect(booking.cancel).not.toHaveBeenCalled();
@@ -50,7 +50,7 @@ describe('AgentService.runTool tenant+patient isolation', () => {
         const { svc, booking } = makeService([
             { id: APPT_ID, clinic: { id: 'clinic-A' }, patient: { id: 'patient-OTHER' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: APPT_ID });
+        const result = await (svc as any).runTool(CTX, { id: 'c', pendingAction: null } as any, 'cancel_appointment', { appointmentId: APPT_ID });
         expect(result.ok).toBe(false);
         expect(result.result.error).toMatch(/not found for this patient/);
         expect(booking.cancel).not.toHaveBeenCalled();
@@ -60,7 +60,7 @@ describe('AgentService.runTool tenant+patient isolation', () => {
         const { svc, booking } = makeService([
             { id: APPT_ID, clinic: { id: 'clinic-A' }, patient: { id: 'patient-OTHER' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'reschedule_appointment', {
+        const result = await (svc as any).runTool(CTX, { id: 'c', pendingAction: null } as any, 'reschedule_appointment', {
             appointmentId: APPT_ID,
             newStartsAtUtc: '2027-01-05T10:00:00Z',
         });
@@ -68,18 +68,29 @@ describe('AgentService.runTool tenant+patient isolation', () => {
         expect(booking.reschedule).not.toHaveBeenCalled();
     });
 
-    it('cancel allows the patient’s own appointment', async () => {
+    it('cancel allows the patient’s own appointment once confirmation is pending', async () => {
         const { svc, booking } = makeService([
             { id: APPT_ID, clinic: { id: 'clinic-A' }, patient: { id: 'patient-A' } },
         ]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: APPT_ID });
-        expect(result.ok).toBe(true);
+        // First call: proposes the cancel and stores pending — does NOT execute.
+        const first = await (svc as any).runTool(CTX, { id: 'c', pendingAction: null } as any, 'cancel_appointment', { appointmentId: APPT_ID });
+        expect(first.ok).toBe(true);
+        expect(first.result.status).toBe('awaiting_confirmation');
+        expect(booking.cancel).not.toHaveBeenCalled();
+        // Second call with matching pending: executes.
+        const second = await (svc as any).runTool(
+            CTX,
+            { id: 'c', pendingAction: { type: 'cancel', appointmentId: APPT_ID, label: '' } } as any,
+            'cancel_appointment',
+            { appointmentId: APPT_ID },
+        );
+        expect(second.ok).toBe(true);
         expect(booking.cancel).toHaveBeenCalledWith(APPT_ID);
     });
 
     it('rejects non-UUID args before touching the repo', async () => {
         const { svc } = makeService([]);
-        const result = await (svc as any).runTool(CTX, 'cancel_appointment', { appointmentId: 'not-a-uuid' });
+        const result = await (svc as any).runTool(CTX, { id: 'c', pendingAction: null } as any, 'cancel_appointment', { appointmentId: 'not-a-uuid' });
         expect(result.ok).toBe(false);
         expect(result.result.error).toMatch(/UUID/);
     });
@@ -102,7 +113,7 @@ describe('AgentService.handleMessage finishWithFallback', () => {
             getHistoryForLLM: jest.fn(async () => []),
         } as any;
 
-        const svc = new AgentService(config, booking, convos, apptRepo);
+        const svc = new AgentService(config, booking, convos, apptRepo, { update: jest.fn() } as any);
 
         let call = 0;
         (svc as any).getClient = () => ({
@@ -150,7 +161,16 @@ describe('AgentService.handleMessage finishWithFallback', () => {
                 services: [],
                 upcomingAppointments: [],
             } as any,
-            {} as any,
+            {
+                id: 'conv-fallback',
+                pendingAction: {
+                    type: 'book',
+                    serviceId: '11111111-1111-4111-8111-111111111111',
+                    practitionerId: '11111111-1111-4111-8111-111111111112',
+                    startsAtUtc: '2027-07-01T09:00:00Z',
+                    label: 'x',
+                },
+            } as any,
             'confirm',
         );
 
@@ -177,7 +197,7 @@ describe('AgentService.handleMessage does not duplicate the user message', () =>
             getHistoryForLLM: jest.fn(async () => [{ role: 'user', content: appended }]),
         } as any;
 
-        const svc = new AgentService(config, booking, convos, apptRepo);
+        const svc = new AgentService(config, booking, convos, apptRepo, { update: jest.fn() } as any);
 
         // Stub out Groq by capturing the messages passed to chat.completions.create.
         const seen: any[][] = [];
