@@ -27,6 +27,23 @@ function requireIsoDate(name: string, v: unknown): Date {
 }
 
 const MAX_TOOL_ITERATIONS = 6;
+const MODEL_CALL_TIMEOUT_MS = 10_000;
+const TOTAL_BUDGET_MS = 20_000;
+
+function describeToolResult(name: string, result: any): string | null {
+    if (name === 'book_appointment' && result?.appointmentId) {
+        return `You're booked.${
+            result?.label ? ` ${result.label}.` : ''
+        } A member of staff may follow up to confirm details.`;
+    }
+    if (name === 'reschedule_appointment' && result?.appointmentId) {
+        return `Rescheduled.${result?.label ? ` New time: ${result.label}.` : ''}`;
+    }
+    if (name === 'cancel_appointment' && result?.appointmentId) {
+        return 'Your appointment has been cancelled.';
+    }
+    return null;
+}
 
 @Injectable()
 export class AgentService {
@@ -48,7 +65,17 @@ export class AgentService {
     private getClient(): Groq {
         if (!this.client) {
             if (!this.apiKey) throw new Error('GROQ_API_KEY is not configured');
-            this.client = new Groq({ apiKey: this.apiKey });
+            // maxRetries: 0 — the SDK defaults to retrying 429/5xx with
+            // exponential backoff, which inside a 6-iteration tool loop can
+            // push a single message well past Vercel's 30s hard cap. We
+            // surface rate-limit errors instead and let the loop break.
+            // timeout: 10s per call — a single stall should never consume
+            // the entire request budget.
+            this.client = new Groq({
+                apiKey: this.apiKey,
+                maxRetries: 0,
+                timeout: MODEL_CALL_TIMEOUT_MS,
+            });
         }
         return this.client;
     }
@@ -70,9 +97,17 @@ export class AgentService {
         ];
 
         const auditLog: AgentReply['toolCalls'] = [];
+        const start = Date.now();
+        const budgetExceeded = () => Date.now() - start > TOTAL_BUDGET_MS;
 
         for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
+            if (budgetExceeded()) {
+                this.logger.warn(`Agent total budget exceeded after ${Date.now() - start}ms`);
+                return this.finishWithFallback(conversation, auditLog);
+            }
+
             let completion;
+            const callStart = Date.now();
             try {
                 completion = await this.getClient().chat.completions.create({
                     model: this.model,
@@ -81,11 +116,14 @@ export class AgentService {
                     tool_choice: 'auto',
                     temperature: 0.3,
                 });
+                this.logger.log(`groq.chat ok iter=${i} dur=${Date.now() - callStart}ms`);
             } catch (err: any) {
                 const status = err?.status ?? err?.response?.status;
                 const code = err?.error?.error?.code ?? err?.error?.code;
+                this.logger.warn(
+                    `groq.chat err iter=${i} status=${status} code=${code} dur=${Date.now() - callStart}ms`,
+                );
                 if (status === 400 && (code === 'tool_use_failed' || /tool/.test(err?.message ?? ''))) {
-                    this.logger.warn(`Groq tool_use_failed, reprompting: ${err?.message}`);
                     messages.push({
                         role: 'system',
                         content:
@@ -93,7 +131,9 @@ export class AgentService {
                     });
                     continue;
                 }
-                throw err;
+                // Timeout, 429 (retries disabled), 5xx, abort — fall back to a
+                // code-written confirmation if a side-effect succeeded.
+                return this.finishWithFallback(conversation, auditLog);
             }
 
             const choice = completion.choices[0].message;
@@ -114,7 +154,9 @@ export class AgentService {
                         // fall through
                     }
 
+                    const toolStart = Date.now();
                     const { ok, result } = await this.runTool(ctx, name, args);
+                    this.logger.log(`tool.${name} ok=${ok} dur=${Date.now() - toolStart}ms`);
                     auditLog.push({ name, args, result, succeeded: ok });
                     await this.conversations.appendAction(conversation, name, args, result, ok);
 
@@ -134,9 +176,33 @@ export class AgentService {
         }
 
         this.logger.warn('Agent hit MAX_TOOL_ITERATIONS');
-        const fallback = "I'm having trouble completing that right now. Let me put you through to a human — one moment.";
-        await this.conversations.appendMessage(conversation, 'agent', fallback);
-        return { reply: fallback, toolCalls: auditLog };
+        return this.finishWithFallback(conversation, auditLog);
+    }
+
+    /**
+     * Called when the model-call loop cannot complete — either because of a
+     * provider timeout/rate-limit, the total budget ran out, or we exhausted
+     * MAX_TOOL_ITERATIONS. If a booking / reschedule / cancel actually
+     * succeeded during this turn, we write the confirmation ourselves from
+     * the tool result rather than silently stranding the patient.
+     */
+    private async finishWithFallback(
+        conversation: Conversation,
+        auditLog: AgentReply['toolCalls'],
+    ): Promise<AgentReply> {
+        const lastSideEffect = [...auditLog].reverse().find(
+            (c) =>
+                c.succeeded &&
+                (c.name === 'book_appointment' ||
+                    c.name === 'reschedule_appointment' ||
+                    c.name === 'cancel_appointment'),
+        );
+        const reply = lastSideEffect
+            ? (describeToolResult(lastSideEffect.name, lastSideEffect.result) ??
+              "I've got that done for you.")
+            : "I'm having trouble completing that right now. Please try again in a moment.";
+        await this.conversations.appendMessage(conversation, 'agent', reply);
+        return { reply, toolCalls: auditLog };
     }
 
     private async runTool(
