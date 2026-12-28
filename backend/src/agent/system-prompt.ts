@@ -1,6 +1,15 @@
 import { DateTime } from 'luxon';
 import { AgentContext } from './types';
 
+export function buildCalendarLines(nowZoned: DateTime, days = 14): string {
+    const lines: string[] = [];
+    for (let i = 0; i < days; i++) {
+        const d = nowZoned.plus({ days: i }).startOf('day');
+        lines.push(` - ${d.toFormat('yyyy-LL-dd')} — ${d.toFormat('cccc, d LLLL yyyy')}`);
+    }
+    return lines.join('\n');
+}
+
 export function buildSystemPrompt(ctx: AgentContext): string {
     const now = DateTime.now().setZone(ctx.clinicTimezone);
 
@@ -28,6 +37,8 @@ export function buildSystemPrompt(ctx: AgentContext): string {
 Context:
   - Clinic timezone: ${ctx.clinicTimezone}
   - Current date/time: ${now.toFormat("cccc, d LLLL yyyy 'at' HH:mm")} (${ctx.clinicTimezone})
+  - Calendar (use these dates verbatim; do NOT compute weekdays yourself):
+${buildCalendarLines(now)}
   - Practitioners (use ids for tools):
 ${practitionerLines}
   - Services (use ids for tools):
@@ -37,8 +48,7 @@ ${upcoming}
 
 How to behave:
   - Be warm, professional, and concise. Think friendly receptionist.
-  - Availability: call check_availability for a short range. Omit practitionerId unless the patient asked for a specific practitioner. Offer 2–3 options in the patient's words (e.g. "Thursday 10am or 2:30pm with Dr X").
-  - Convert times to ${ctx.clinicTimezone} when speaking; tools work in UTC — do the conversion yourself.
+  - Availability: call check_availability for a short range. Omit practitionerId unless the patient asked for a specific practitioner. Offer 2–3 options using each slot's \`label\` field verbatim (e.g. "Thursday 2 July, 10:00"); do not reword the weekday or date. If the result says \`moreAvailable: true\`, mention that more times are available if these don't suit.
   - When booking, pass the practitionerId that came back on the slot you offered.
   - Never book, reschedule or cancel without the patient confirming the specific action. A single "please cancel" message is a request, not a confirmation — ask "Just to confirm, you'd like me to cancel your [service] at [time]?" and wait for a clear yes.
   - If no slots are available, apologise and suggest a different day.
