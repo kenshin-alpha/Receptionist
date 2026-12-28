@@ -19,6 +19,7 @@ describe('finishWithFallback does not treat awaiting_confirmation as success', (
         const convos = {
             appendMessage: jest.fn(async (_c: any, role: string, content: string) => {
                 if (role === 'agent') savedReplies.push(content);
+                return { id: 'msg-current' };
             }),
             appendAction: jest.fn(),
             getHistoryForLLM: jest.fn(async () => []),
@@ -47,7 +48,8 @@ describe('finishWithFallback does not treat awaiting_confirmation as success', (
                                                         arguments: JSON.stringify({
                                                             serviceId: SERVICE_ID,
                                                             practitionerId: PRACT_ID,
-                                                            startsAtUtc: STARTS_AT,
+                                                            date: '2027-07-02',
+                                                            time: '09:00',
                                                         }),
                                                     },
                                                 },
