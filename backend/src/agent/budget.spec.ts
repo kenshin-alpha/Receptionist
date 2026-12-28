@@ -83,9 +83,9 @@ describe('Per-call timeout is capped by remaining budget', () => {
             'hello',
         );
 
-        const opts = create.mock.calls[0][1];
+        const opts = (create.mock.calls[0] as any[])[1] as { timeout?: number } | undefined;
         expect(opts).toBeTruthy();
-        expect(opts.timeout).toBeLessThanOrEqual(20_000);
-        expect(opts.timeout).toBeGreaterThan(0);
+        expect(opts!.timeout).toBeLessThanOrEqual(20_000);
+        expect(opts!.timeout).toBeGreaterThan(0);
     });
 });
