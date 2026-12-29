@@ -1,17 +1,17 @@
 # Receptionist
 
-An AI that takes appointment bookings for clinics by chat, on the web or
-WhatsApp. Built as a portfolio project.
+An AI that takes appointment bookings for clinics by web chat, with
+WhatsApp coming soon. Built as a portfolio project.
 
 - Live demo: <https://receptionist-ai-sage.vercel.app>
 - Try it:   <https://receptionist-ai-sage.vercel.app/demo>
 - Backend:  <https://receptionist-tau-nine.vercel.app>
-- Source:   <https://github.com/kenshin-alpha/Receptionist>
+- Source:   <https://github.com/uthejkarnam/Receptionist>
 
 ## What it does
 
-A patient chats with an AI receptionist — on a public web page or over
-WhatsApp — and the agent can **check real availability**, **book**,
+A patient chats with an AI receptionist on a public web page, and the
+agent can **check real availability**, **book**,
 **reschedule** and **cancel** appointments against the clinic's schedule.
 Clinic staff get a dashboard: upcoming appointments, every conversation,
 and every tool call the AI made.
@@ -19,7 +19,7 @@ and every tool call the AI made.
 ## Architecture
 
 ```
-     Patient (web)                                 Patient (WhatsApp)
+     Patient (web)                                 Patient (WhatsApp, coming soon)
           │                                               │
           ▼                                               ▼
    Next.js app  ─────────────────────▶  NestJS API  ◀────  Twilio webhook
@@ -40,8 +40,8 @@ and every tool call the AI made.
 - **Frontend** — Next.js 16 App Router, React 19, Tailwind 4.
 - **Agent** — four tools (`check_availability`, `book_appointment`,
   `reschedule_appointment`, `cancel_appointment`) available via two
-  paths: Groq SDK native tool-calling (production path used by the chat
-  and WhatsApp agent, default model `openai/gpt-oss-20b`), and a Model
+  paths: Groq SDK native tool-calling (production path used by the web
+  chat and the WhatsApp webhook, default model `openai/gpt-oss-20b`), and a Model
   Context Protocol (MCP) server for interoperability with MCP-compatible
   clients. Both paths share the same tool schemas and enforce clinic +
   patient scoping in code, not just in the system prompt. See
@@ -122,6 +122,8 @@ Postgres lives on Neon's serverless tier; TLS on, no custom CA needed
 
 These are tracked, not hidden:
 
+- **WhatsApp.** The inbound webhook and its signature check are written,
+  but Twilio is not connected yet, so the live app is web chat only.
 - **Schema management.** `synchronize: true` is still on against Neon.
   The plan to move to migrations is in
   [`docs/10-migrations-and-ssl-proposal.md`](docs/10-migrations-and-ssl-proposal.md);
@@ -140,8 +142,9 @@ These are tracked, not hidden:
   local development; production needs the env vars set.
 - **Tests.** Unit tests cover the slot algorithm, cross-clinic
   isolation on booking, agent tool scoping, and the session guard.
-  There is no integration test against a real Postgres yet; the brief's
-  10-parallel-bookings flow is still exercised only by the unit layer.
-- **CI.** GitHub Actions runs lint, type-check, build and unit tests
-  (`.github/workflows/ci.yml`). It does not run e2e or integration
-  tests.
+  An end-to-end test sends 10 parallel bookings for one slot to a real
+  Postgres and checks that exactly one succeeds. The other flows have no
+  integration test against a real database yet.
+- **CI.** GitHub Actions runs lint, type-check, build, unit tests and
+  the parallel-booking test against a real Postgres
+  (`.github/workflows/ci.yml`).
